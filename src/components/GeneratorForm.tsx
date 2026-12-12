@@ -299,9 +299,9 @@ export const GeneratorForm: React.FC<GeneratorFormProps> = ({
               id="cq-count"
               type="number"
               min={0}
-              max={8}
+              max={100}
               value={cqCount}
-              onChange={(e) => setCqCount(Math.max(0, Math.min(8, Number(e.target.value))))}
+              onChange={(e) => setCqCount(Math.max(0, Math.min(100, Number(e.target.value) || 0)))}
               className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-mono-num text-slate-900 focus:border-emerald-600 focus:outline-none"
             />
           </div>
@@ -314,9 +314,9 @@ export const GeneratorForm: React.FC<GeneratorFormProps> = ({
               id="short-count"
               type="number"
               min={0}
-              max={15}
+              max={100}
               value={shortCount}
-              onChange={(e) => setShortCount(Math.max(0, Math.min(15, Number(e.target.value))))}
+              onChange={(e) => setShortCount(Math.max(0, Math.min(100, Number(e.target.value) || 0)))}
               className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-mono-num text-slate-900 focus:border-emerald-600 focus:outline-none"
             />
           </div>
@@ -329,9 +329,9 @@ export const GeneratorForm: React.FC<GeneratorFormProps> = ({
               id="mcq-count"
               type="number"
               min={0}
-              max={25}
+              max={100}
               value={mcqCount}
-              onChange={(e) => setMcqCount(Math.max(0, Math.min(25, Number(e.target.value))))}
+              onChange={(e) => setMcqCount(Math.max(0, Math.min(100, Number(e.target.value) || 0)))}
               className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-mono-num text-slate-900 focus:border-emerald-600 focus:outline-none"
             />
           </div>
@@ -378,9 +378,9 @@ export const GeneratorForm: React.FC<GeneratorFormProps> = ({
               id="eng-count"
               type="number"
               min={0}
-              max={20}
+              max={100}
               value={englishItemCount}
-              onChange={(e) => setEnglishItemCount(Math.max(0, Math.min(20, Number(e.target.value))))}
+              onChange={(e) => setEnglishItemCount(Math.max(0, Math.min(100, Number(e.target.value) || 0)))}
               className="w-full rounded-lg border border-indigo-200 bg-white px-2.5 py-1.5 text-xs font-mono-num text-slate-900 focus:border-indigo-600 focus:outline-none"
             />
           </div>

@@ -54,6 +54,7 @@ export default function App() {
   const [activePaper, setActivePaper] = useState<GeneratedQuestionPaper | null>(null);
 
   const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [generationProgress, setGenerationProgress] = useState<{ done: number; total: number } | null>(null);
   const [isExportingPdf, setIsExportingPdf] = useState<boolean>(false);
   const [isSyncingCloud, setIsSyncingCloud] = useState<boolean>(false);
   const [checkingApproval, setCheckingApproval] = useState<boolean>(false);
@@ -356,22 +357,184 @@ export default function App() {
     }
   };
 
+  const splitBatchCounts = (total: number, maxPerBatch: number): number[] => {
+    const out: number[] = [];
+    let remaining = total;
+    while (remaining > 0) {
+      const take = Math.min(remaining, maxPerBatch);
+      out.push(take);
+      remaining -= take;
+    }
+    return out;
+  };
+
   const handleGenerate = async (req: GeneratePaperRequest) => {
     if (generateRestriction) {
       setErrorMessage(generateRestriction.reason);
       return;
     }
 
+    const subjLower = req.subject.toLowerCase();
+    const isEnglishSubject = subjLower.includes('ইংরেজি') || subjLower.includes('english');
+    const effectiveEnglish = isEnglishSubject ? req.englishItemCount : 0;
+    const totalRequested = req.cqCount + req.shortCount + req.mcqCount + effectiveEnglish;
+
     setIsLoading(true);
     setErrorMessage(null);
+    setGenerationProgress(null);
 
     try {
-      const generated = await postJsonApi<GeneratedQuestionPaper>(
-        '/api/questions/generate',
-        req,
-        'প্রশ্ন তৈরি করতে সমস্যা হয়েছে।'
-      );
-      await persistPaper(generated);
+      const isSingleFastBatch =
+        req.cqCount <= 8 &&
+        req.shortCount <= 20 &&
+        req.mcqCount <= 25 &&
+        effectiveEnglish <= 20 &&
+        totalRequested <= 25;
+
+      if (isSingleFastBatch) {
+        const generated = await postJsonApi<GeneratedQuestionPaper>(
+          '/api/questions/generate',
+          req,
+          'প্রশ্ন তৈরি করতে সমস্যা হয়েছে।'
+        );
+        await persistPaper(generated);
+        setActiveTab('studio');
+        return;
+      }
+
+      type BatchCounts = {
+        cqCount: number;
+        shortCount: number;
+        mcqCount: number;
+        englishItemCount: number;
+      };
+      const batches: BatchCounts[] = [];
+      for (const c of splitBatchCounts(req.cqCount, 8)) {
+        batches.push({ cqCount: c, shortCount: 0, mcqCount: 0, englishItemCount: 0 });
+      }
+      for (const s of splitBatchCounts(req.shortCount, 20)) {
+        batches.push({ cqCount: 0, shortCount: s, mcqCount: 0, englishItemCount: 0 });
+      }
+      for (const m of splitBatchCounts(req.mcqCount, 25)) {
+        batches.push({ cqCount: 0, shortCount: 0, mcqCount: m, englishItemCount: 0 });
+      }
+      for (const e of splitBatchCounts(effectiveEnglish, 20)) {
+        batches.push({ cqCount: 0, shortCount: 0, mcqCount: 0, englishItemCount: e });
+      }
+
+      const paperId = `paper-${Date.now()}`;
+      const createdAt = new Date().toISOString();
+      const results: Array<GeneratedQuestionPaper | null> = new Array(batches.length).fill(null);
+
+      setActivePaper(null);
+      setActiveTab('studio');
+      setGenerationProgress({ done: 0, total: totalRequested });
+
+      const buildMergedPaper = (): GeneratedQuestionPaper | null => {
+        const completed = results.filter((r): r is GeneratedQuestionPaper => r !== null);
+        if (completed.length === 0) return null;
+
+        const first = completed[0];
+        const cqQuestions = completed
+          .flatMap((p) => p.cqQuestions)
+          .map((q, idx) => ({ ...q, number: idx + 1 }));
+        const shortQuestions = completed
+          .flatMap((p) => p.shortQuestions)
+          .map((q, idx) => ({ ...q, number: idx + 1 }));
+        const mcqQuestions = completed
+          .flatMap((p) => p.mcqQuestions)
+          .map((q, idx) => ({ ...q, number: idx + 1 }));
+        const englishItems = completed
+          .flatMap((p) => p.englishItems)
+          .map((q, idx) => ({ ...q, number: idx + 1 }));
+
+        const allItems = [...cqQuestions, ...shortQuestions, ...mcqQuestions, ...englishItems];
+        const actualTotal = allItems.length || 1;
+        const easyCount = allItems.filter((i) => i.difficulty === 'সহজ').length;
+        const mediumCount = allItems.filter((i) => i.difficulty === 'মধ্যমান').length;
+        const hardCount = allItems.filter((i) => i.difficulty === 'কঠিন').length;
+        const diagramCount = [...cqQuestions, ...shortQuestions, ...mcqQuestions].filter((i) =>
+          Boolean(i.svgDiagram)
+        ).length;
+
+        const totalMarks =
+          cqQuestions.reduce(
+            (acc, q) => acc + q.subQuestions.reduce((s, sq) => s + sq.marks, 0),
+            0
+          ) +
+          shortQuestions.reduce((acc, q) => acc + q.marks, 0) +
+          mcqQuestions.length +
+          englishItems.reduce((acc, i) => acc + i.marks, 0);
+
+        return {
+          ...first,
+          id: paperId,
+          createdAt,
+          totalMarks,
+          summary: {
+            easyCount,
+            mediumCount,
+            hardCount,
+            easyPercent: Math.round((easyCount / actualTotal) * 100),
+            mediumPercent: Math.round((mediumCount / actualTotal) * 100),
+            hardPercent: Math.round((hardCount / actualTotal) * 100),
+            diagramCount,
+            totalQuestions: actualTotal,
+            diagramPercent: Math.round((diagramCount / actualTotal) * 100),
+          },
+          cqQuestions,
+          shortQuestions,
+          mcqQuestions,
+          englishItems,
+        };
+      };
+
+      let cursor = 0;
+      const concurrency = Math.min(5, batches.length);
+
+      const worker = async () => {
+        while (cursor < batches.length) {
+          const idx = cursor++;
+          const batch = batches[idx];
+          const batchPaper = await postJsonApi<GeneratedQuestionPaper>(
+            '/api/questions/generate',
+            {
+              ...req,
+              cqCount: batch.cqCount,
+              shortCount: batch.shortCount,
+              mcqCount: batch.mcqCount,
+              englishItemCount: batch.englishItemCount,
+              compactMode: true,
+              batchIndex: idx + 1,
+              totalBatches: batches.length,
+            },
+            'প্রশ্ন তৈরি করতে সমস্যা হয়েছে।'
+          );
+          results[idx] = batchPaper;
+
+          const merged = buildMergedPaper();
+          if (merged) {
+            const doneCount =
+              merged.cqQuestions.length +
+              merged.shortQuestions.length +
+              merged.mcqQuestions.length +
+              merged.englishItems.length;
+            setGenerationProgress({
+              done: Math.min(totalRequested, doneCount),
+              total: totalRequested,
+            });
+            setActivePaper(merged);
+          }
+        }
+      };
+
+      await Promise.all(Array.from({ length: concurrency }, () => worker()));
+
+      const finalPaper = buildMergedPaper();
+      if (!finalPaper) {
+        throw new Error('প্রশ্ন তৈরি করা সম্ভব হয়নি। অনুগ্রহ করে আবার চেষ্টা করুন।');
+      }
+      await persistPaper(finalPaper);
       setActiveTab('studio');
     } catch (err: unknown) {
       setErrorMessage(
@@ -379,6 +542,7 @@ export default function App() {
       );
     } finally {
       setIsLoading(false);
+      setGenerationProgress(null);
     }
   };
 
@@ -663,20 +827,37 @@ export default function App() {
                   <h2 className="text-base font-bold text-slate-900">
                     {effectiveDeckMode === 'upload'
                       ? 'আপলোডকৃত ফাইল বিশ্লেষণ ও হ্যান্ড নোট তৈরি হচ্ছে...'
-                      : 'আপনার প্রশ্নপত্র ও হ্যান্ড নোট তৈরি হচ্ছে...'}
+                      : generationProgress
+                        ? `দ্রুত প্যারালাল প্রশ্ন তৈরি হচ্ছে (${toBnDigits(generationProgress.done)} / ${toBnDigits(generationProgress.total)}টি)...`
+                        : 'আপনার প্রশ্নপত্র ও হ্যান্ড নোট তৈরি হচ্ছে...'}
                   </h2>
                   <p className="text-xs text-slate-500">
                     দয়া করে কয়েক সেকেন্ড অপেক্ষা করুন।
                   </p>
                 </div>
               ) : activePaper ? (
-                <PaperPreview
-                  paper={activePaper}
-                  viewMode={viewMode}
-                  onChangeViewMode={setViewMode}
-                  isGenerating={isLoading}
-                  onResetPaper={() => setActivePaper(null)}
-                />
+                <div className="space-y-3">
+                  {isLoading && generationProgress && (
+                    <div className="no-print rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5 text-xs font-semibold text-emerald-900">
+                        <Loader2 className="w-4 h-4 animate-spin text-emerald-600 shrink-0" aria-hidden="true" />
+                        <span>
+                          বাকি প্রশ্নগুলো প্যারালালভাবে যুক্ত হচ্ছে: {toBnDigits(generationProgress.done)} / {toBnDigits(generationProgress.total)}টি সম্পন্ন
+                        </span>
+                      </div>
+                      <span className="text-xs font-bold font-mono-num text-emerald-800 shrink-0">
+                        {toBnDigits(Math.round((generationProgress.done / Math.max(1, generationProgress.total)) * 100))}%
+                      </span>
+                    </div>
+                  )}
+                  <PaperPreview
+                    paper={activePaper}
+                    viewMode={viewMode}
+                    onChangeViewMode={setViewMode}
+                    isGenerating={isLoading}
+                    onResetPaper={() => setActivePaper(null)}
+                  />
+                </div>
               ) : (
                 <div className="rounded-xl border-2 border-dashed border-slate-200 bg-white p-8 sm:p-14 text-center space-y-4">
                   <div className="w-11 h-11 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center mx-auto">

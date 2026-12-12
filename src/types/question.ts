@@ -126,6 +126,9 @@ export interface GeneratePaperRequest {
   diagramQuestionTypes: DiagramQuestionType[];
   enableEquations: boolean;
   customInstructions: string;
+  compactMode?: boolean;
+  batchIndex?: number;
+  totalBatches?: number;
 }
 
 export interface UploadedFilePayload {

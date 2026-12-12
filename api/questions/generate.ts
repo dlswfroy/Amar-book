@@ -76,16 +76,16 @@ const handNoteSchema = {
   properties: {
     coreIdea: {
       type: Type.STRING,
-      description: 'এক লাইনে মূল উত্তর বা মূল ধারণা (সহজ সরল বাংলায়, ইংরেজি বিষয়ে বাংলা+ইংরেজি)।',
+      description: 'এক লাইনে মূল উত্তর বা মূল ধারণা।',
     },
     explanation: {
       type: Type.STRING,
-      description: 'হ্যান্ড নোটের মতো সহজ ও প্রাঞ্জল ভাষায় ধাপে ধাপে বিস্তারিত উত্তর।',
+      description: 'সহজ ও প্রাঞ্জল ভাষায় ধাপে ধাপে সমাধান বা ব্যাখ্যা।',
     },
     bulletPoints: {
       type: Type.ARRAY,
       items: { type: Type.STRING },
-      description: 'দ্রুত মুখস্থ বা রিভিশনের জন্য ৩-৪টি ছোট সহজ পয়েন্ট।',
+      description: 'দ্রুত মুখস্থ বা রিভিশনের জন্য ২-৩টি ছোট সহজ পয়েন্ট।',
     },
     memoryTip: {
       type: Type.STRING,
@@ -100,7 +100,7 @@ const questionPaperResponseSchema = {
   properties: {
     curriculumNote: {
       type: Type.STRING,
-      description: 'জাতীয় শিক্ষাক্রম (NCTB) অনুযায়ী অধ্যায়ের শিখনফল ও প্রশ্নের কাঠামোর সংক্ষিপ্ত বিবরণ।',
+      description: 'জাতীয় শিক্ষাক্রম (NCTB) অনুযায়ী সংক্ষিপ্ত বিবরণ।',
     },
     cqQuestions: {
       type: Type.ARRAY,
@@ -287,11 +287,12 @@ async function generateWithFallback(
   contents: string,
   systemInstruction: string
 ) {
+  // Prioritize gemini-3.5-flash-lite (zero thinking overhead) for ultra-fast parallel generation
   const attempts: Array<{ model: string; thinkingLevel?: ThinkingLevel; delayMs: number }> = [
-    { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, delayMs: 0 },
-    { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, delayMs: 1200 },
-    { model: 'gemini-3.5-flash-lite', delayMs: 1000 },
-    { model: 'gemini-3.5-flash-lite', delayMs: 2000 },
+    { model: 'gemini-3.5-flash-lite', delayMs: 0 },
+    { model: 'gemini-3.5-flash-lite', delayMs: 450 },
+    { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, delayMs: 700 },
+    { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, delayMs: 1400 },
   ];
 
   let lastErr: unknown;
@@ -333,6 +334,33 @@ async function generateWithFallback(
   throw lastErr;
 }
 
+async function runPool<T, R>(items: T[], concurrency: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let cursor = 0;
+
+  async function worker() {
+    while (cursor < items.length) {
+      const current = cursor++;
+      results[current] = await fn(items[current], current);
+    }
+  }
+
+  const workers = Array.from({ length: Math.min(concurrency, items.length) }, () => worker());
+  await Promise.all(workers);
+  return results;
+}
+
+function splitCount(total: number, chunkSize: number): number[] {
+  const out: number[] = [];
+  let rem = total;
+  while (rem > 0) {
+    const take = Math.min(rem, chunkSize);
+    out.push(take);
+    rem -= take;
+  }
+  return out;
+}
+
 function mapError(error: unknown): { status: number; error: string } {
   if (error instanceof ServiceError) {
     return { status: error.status, error: error.message };
@@ -368,6 +396,13 @@ function mapError(error: unknown): { status: number; error: string } {
   };
 }
 
+interface ChunkSpec {
+  cqCount: number;
+  shortCount: number;
+  mcqCount: number;
+  englishItemCount: number;
+}
+
 export default async function handler(req: any, res: any) {
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'POST');
@@ -384,10 +419,10 @@ export default async function handler(req: any, res: any) {
     const setCode = String(body.setCode || 'সেট - ক').trim();
     const duration = String(body.duration || '২ ঘণ্টা ৩০ মিনিট').trim();
 
-    const cqCount = Math.max(0, Math.min(10, Number(body.cqCount ?? 2)));
-    const shortCount = Math.max(0, Math.min(15, Number(body.shortCount ?? 3)));
-    const mcqCount = Math.max(0, Math.min(30, Number(body.mcqCount ?? 5)));
-    const englishItemCount = Math.max(0, Math.min(20, Number(body.englishItemCount ?? 0)));
+    const cqCount = Math.max(0, Math.min(100, Number(body.cqCount ?? 2)));
+    const shortCount = Math.max(0, Math.min(100, Number(body.shortCount ?? 3)));
+    const mcqCount = Math.max(0, Math.min(100, Number(body.mcqCount ?? 5)));
+    const englishItemCount = Math.max(0, Math.min(100, Number(body.englishItemCount ?? 0)));
 
     const { isScience, isMath, isEnglish } = detectCategory(subject);
     const enableDiagrams = body.enableDiagrams === undefined ? isScience : Boolean(body.enableDiagrams);
@@ -419,18 +454,9 @@ export default async function handler(req: any, res: any) {
       throw new ServiceError(400, 'অনুগ্রহ করে অধ্যায়ের নাম লিখুন বা নির্বাচন করুন।');
     }
 
-    const diffSplit = calculateDifficultySplit(totalQuestions);
-    const eligibleDiagramPool =
-      (allowedDiagramTypes.has('cq') ? cqCount : 0) +
-      (allowedDiagramTypes.has('short') ? shortCount : 0) +
-      (allowedDiagramTypes.has('mcq') ? mcqCount : 0);
-
-    const minDiagrams =
-      !enableDiagrams || eligibleDiagramPool === 0
-        ? 0
-        : isScience
-          ? Math.min(eligibleDiagramPool, Math.ceil(totalQuestions * 0.3))
-          : Math.min(eligibleDiagramPool, Math.max(1, Math.round(eligibleDiagramPool * 0.3)));
+    const compactMode = Boolean(body.compactMode) || totalQuestions > 15;
+    const externalBatchIndex = Number(body.batchIndex || 0);
+    const externalTotalBatches = Number(body.totalBatches || 0);
 
     const diagramTypeLabels: string[] = [];
     if (allowedDiagramTypes.has('cq')) diagramTypeLabels.push('সৃজনশীল (cqQuestions)');
@@ -439,69 +465,125 @@ export default async function handler(req: any, res: any) {
 
     const ai = getAiClient();
 
+    // Build parallel sub-chunks so even large batches generate fast in parallel
+    const chunks: ChunkSpec[] = [];
+    if (cqCount <= 4 && shortCount <= 10 && mcqCount <= 15 && effectiveEnglishItems <= 15 && totalQuestions <= 20) {
+      chunks.push({ cqCount, shortCount, mcqCount, englishItemCount: effectiveEnglishItems });
+    } else {
+      for (const c of splitCount(cqCount, 4)) {
+        chunks.push({ cqCount: c, shortCount: 0, mcqCount: 0, englishItemCount: 0 });
+      }
+      for (const s of splitCount(shortCount, 10)) {
+        chunks.push({ cqCount: 0, shortCount: s, mcqCount: 0, englishItemCount: 0 });
+      }
+      for (const m of splitCount(mcqCount, 15)) {
+        chunks.push({ cqCount: 0, shortCount: 0, mcqCount: m, englishItemCount: 0 });
+      }
+      for (const e of splitCount(effectiveEnglishItems, 15)) {
+        chunks.push({ cqCount: 0, shortCount: 0, mcqCount: 0, englishItemCount: e });
+      }
+    }
+
+    const totalChunks = chunks.length;
+
     const systemInstruction = `তুমি বাংলাদেশের জাতীয় শিক্ষাক্রম ও পাঠ্যপুস্তক বোর্ড (NCTB) অনুমোদিত একজন অভিজ্ঞ পাঠ্যক্রম বিশেষজ্ঞ, সৃজনশীল প্রশ্নপ্রণেতা ও জনপ্রিয় হ্যান্ড-নোট লেখক।
 
 তোমার আবশ্যিক নীতিমালা:
-১. জাতীয় শিক্ষাক্রম (NCTB): প্রতিটি প্রশ্ন অবশ্যই বাংলাদেশের সংশ্লিষ্ট শ্রেণি ও বিষয়ের জাতীয় শিক্ষাক্রমের শিখনফল, মানদণ্ড ও সৃজনশীল (CQ) কাঠামো অনুসারে হতে হবে।
-২. হ্যান্ড নোট আকারে উত্তর: প্রতিটি প্রশ্নের উত্তর (handNote) হবে শিক্ষার্থীবান্ধব "হ্যান্ড নোট" স্টাইলে—খুবই সহজ, সরল, প্রাঞ্জল ও স্পষ্ট ভাষায় লেখা। জটিল বইয়ের ভাষার বদলে মূল কথা (coreIdea), বুলেট পয়েন্ট (bulletPoints) ও মনে রাখার কৌশল (memoryTip) থাকতে হবে।
-   - গুরুত্বপূর্ণ (লাইনের নিচে লাইন নিয়ম): গণিত ও বিজ্ঞান বিষয়ের সমাধানে (explanation) কখনোই সব ধাপ এক লাইনে বা এক প্যারাগ্রাফে মিশিয়ে লিখবে না। প্রতিটি ধাপ (যেমন: "দেওয়া আছে,", "আমরা জানি,", "বা,", "সুতরাং,", "বামপক্ষ =", "ডানপক্ষ =", "উত্তর:") আলাদা নতুন লাইনে (প্রকৃত লাইন-ব্রেক দিয়ে) লাইনের নিচে লাইন সাজিয়ে লিখবে; লেখার ভেতরে দৃশ্যমান "\\n" অক্ষর বসাবে না।
-৩. কাঠিন্য বণ্টন (অবশ্যই পালনীয়): মোট ${totalQuestions}টি প্রশ্নের মধ্যে ঠিক ${diffSplit.easy}টি "সহজ" (২০%), ${diffSplit.medium}টি "মধ্যমান" (৩০%), এবং ${diffSplit.hard}টি "কঠিন" (৫০%) স্তরের হতে হবে এবং প্রতিটি প্রশ্নের difficulty ফিল্ডে ঠিক "সহজ", "মধ্যমান" বা "কঠিন" লিখতে হবে।
-৪. চিত্র ও ডায়াগ্রাম নীতি: ${
-      minDiagrams > 0
-        ? `কমপক্ষে ${minDiagrams}টি প্রশ্নে অবশ্যই পরিষ্কার, নির্ভুল ও লেবেলযুক্ত ইনলাইন SVG চিত্র (svgDiagram) যুক্ত করবে। তবে চিত্র শুধুমাত্র এই নির্বাচিত বিভাগেই দেবে: ${diagramTypeLabels.join(', ')}। অনির্বাচিত বিভাগে svgDiagram অবশ্যই খালি স্ট্রিং "" রাখবে।`
-        : `এই প্রশ্নপত্রে কোনো চিত্রের প্রয়োজন নেই—সব প্রশ্নে svgDiagram খালি স্ট্রিং "" রাখো।`
+১. জাতীয় শিক্ষাক্রম (NCTB): প্রতিটি প্রশ্ন অবশ্যই বাংলাদেশের সংশ্লিষ্ট শ্রেণি ও বিষয়ের জাতীয় শিক্ষাক্রমের শিখনফল ও মানদণ্ড অনুসারে হতে হবে।
+২. হ্যান্ড নোট আকারে উত্তর: প্রতিটি প্রশ্নের উত্তর (handNote) সহজ, সরল, প্রাঞ্জল ও স্পষ্ট ভাষায় লিখবে—coreIdea, explanation, bulletPoints ও প্রয়োজনীয় memoryTip থাকবে।
+   ${
+     compactMode
+       ? '- দ্রুত ও সংক্ষিপ্ত হ্যান্ড-নোট মোড: coreIdea ১টি ছোট লাইনে, explanation ২-৩টি স্পষ্ট ও সংক্ষিপ্ত লাইনে, bulletPoints ঠিক ২টি ছোট পয়েন্টে লিখবে এবং memoryTip সংক্ষিপ্ত/ঐচ্ছিক রাখবে যাতে দ্রুত তৈরি হয় এবং পড়তে পরিষ্কার থাকে।'
+       : ''
+   }
+   - লাইনের নিচে লাইন নিয়ম: গণিত ও বিজ্ঞান বিষয়ের সমাধানে প্রতিটি ধাপ ("দেওয়া আছে,", "আমরা জানি,", "বা,", "সুতরাং,", "বামপক্ষ =", "ডানপক্ষ =", "উত্তর:") আলাদা নতুন লাইনে লিখবে; দৃশ্যমান "\\n" অক্ষর বসাবে না।
+৩. চিত্র ও ডায়াগ্রাম নীতি: ${
+      enableDiagrams && diagramTypeLabels.length > 0
+        ? `নির্বাচিত বিভাগে (${diagramTypeLabels.join(', ')}) প্রয়োজনীয় প্রশ্নে পরিষ্কার লেবেলযুক্ত ইনলাইন <svg viewBox="0 0 420 230" xmlns="http://www.w3.org/2000/svg">...</svg> যুক্ত করো; অনির্বাচিত বিভাগে svgDiagram খালি স্ট্রিং "" রাখো।`
+        : `সব প্রশ্নে svgDiagram খালি স্ট্রিং "" রাখো।`
     }
-৫. SVG চিত্রের নিয়ম: svgDiagram ফিল্ডে অবশ্যই বৈধ <svg viewBox="0 0 420 230" xmlns="http://www.w3.org/2000/svg">...</svg> কোড দেবে। সাদা ব্যাকগ্রাউন্ড (#ffffff), গাঢ় স্লেট রেখা (#0f172a, stroke-width="2"), স্পষ্ট বাংলা বা ইংরেজি <text> লেবেল, তীরচিহ্ন এবং শিক্ষামূলক রঙ (#0284c7, #059669, #d97706) ব্যবহার করবে যাতে প্রিন্ট ও স্ক্রিনে নিখুঁত দেখায়। কোনো লেখা যেন চিত্রের বাইরে কেটে না যায়।
-৬. সমীকরণ ও গাণিতিক চিহ্ন: ${
+৪. সমীকরণ: ${
       enableEquations
-        ? `গণিত ও বিজ্ঞানের সূত্র, গাণিতিক রাশি, ভগ্নাংশ, সূচক ও রাসায়নিক সমীকরণ অবশ্যই LaTeX ফরম্যাটে লিখবে—লাইন-মধ্যে $...$ (যেমন $F = ma$, $\\frac{a}{b}$, $H_2SO_4 \\rightarrow 2H^+ + SO_4^{2-}$) ব্যবহার করবে।`
-        : `প্রয়োজনে গাণিতিক চিহ্ন স্পষ্টভাবে লিখবে।`
+        ? `গণিত ও বিজ্ঞানের সূত্র ও সমীকরণ $...$ LaTeX ফরম্যাটে লিখবে।`
+        : `গাণিতিক চিহ্ন স্পষ্টভাবে লিখবে।`
     }
-৭. সৃজনশীল প্রশ্ন (CQ): প্রতিটি সৃজনশীল প্রশ্নে একটি বাস্তবমুখী ও মৌলিক উদ্দীপক (stem) এবং ৪টি উপ-প্রশ্ন থাকবে: ক (জ্ঞানমূলক, ১ নম্বর), খ (অনুধাবনমূলক, ২ নম্বর), গ (প্রয়োগমূলক, ৩ নম্বর), ঘ (উচ্চতর দক্ষতা, ৪ নম্বর)।
-৮. বহুনির্বাচনী (MCQ): প্রতিটি প্রশ্নে ক, খ, গ, ঘ নামে ৪টি বিকল্প, সঠিক উত্তর (correctLabel) এবং হ্যান্ড নোটে কেন সেটি সঠিক তার সহজ ব্যাখ্যা থাকবে।
-৯. ইংরেজি বিশেষ ফিচার: ${
+৫. সৃজনশীল প্রশ্ন (CQ): প্রতিটি সৃজনশীল প্রশ্নে একটি মৌলিক উদ্দীপক (stem) এবং ক (১), খ (২), গ (৩), ঘ (৪) — ৪টি উপ-প্রশ্ন থাকবে।
+৬. বহুনির্বাচনী (MCQ): ক, খ, গ, ঘ ৪টি বিকল্প, সঠিক উত্তর (correctLabel) এবং হ্যান্ড নোটে সংক্ষিপ্ত ব্যাখ্যা থাকবে।
+৭. ইংরেজি বিশেষ ফিচার: ${
       isEnglish
-        ? `বিষয়টি ইংরেজি হওয়ায় প্রশ্ন ও Prompt ইংরেজিতে হবে, তবে handNote অংশে শিক্ষার্থীদের সহজে বোঝানোর জন্য বাংলা ও ইংরেজির মিশ্রণে (Grammar rule / বাংলা অর্থ সহ) সহজ সরল হ্যান্ড নোট লিখবে।`
-        : `সব প্রশ্ন ও উত্তর শুদ্ধ বাংলায় (প্রয়োজনীয় বৈজ্ঞানিক/ইংরেজি পরিভাষা ব্র্যাকেটে রেখে) তৈরি করবে।`
+        ? `প্রশ্ন ইংরেজিতে ও handNote বাংলা+ইংরেজির মিশ্রণে লিখবে।`
+        : `সব প্রশ্ন ও উত্তর শুদ্ধ বাংলায় তৈরি করবে।`
     }`;
 
-    const userPrompt = `নিচের বিবরণ অনুযায়ী একটি পূর্ণাঙ্গ প্রশ্নপত্র ও সহজ সরল হ্যান্ড-নোট উত্তরপত্র তৈরি করো:
+    const chunkOutputs = await runPool(chunks, 10, async (chunk, cIdx) => {
+      const chunkTotal = chunk.cqCount + chunk.shortCount + chunk.mcqCount + chunk.englishItemCount;
+      const chunkSplit = calculateDifficultySplit(chunkTotal);
+      const chunkPool =
+        (allowedDiagramTypes.has('cq') ? chunk.cqCount : 0) +
+        (allowedDiagramTypes.has('short') ? chunk.shortCount : 0) +
+        (allowedDiagramTypes.has('mcq') ? chunk.mcqCount : 0);
+      const chunkMinDiagrams =
+        !enableDiagrams || chunkPool === 0
+          ? 0
+          : isScience
+            ? Math.min(chunkPool, Math.max(1, Math.ceil(chunkTotal * 0.3)))
+            : Math.min(chunkPool, Math.max(1, Math.round(chunkPool * 0.3)));
+
+      const batchHint =
+        externalTotalBatches > 1 || totalChunks > 1
+          ? `\n- বৈচিত্র্য নির্দেশনা: এটি সেটের অংশ (${
+              externalTotalBatches > 1 ? `ব্যাচ ${externalBatchIndex}/${externalTotalBatches}, ` : ''
+            }অংশ ${cIdx + 1}/${totalChunks})। অধ্যায়ের ভিন্ন ভিন্ন টপিক, উদাহরণ ও দৃষ্টিকোণ থেকে সম্পূর্ণ নতুন ও মৌলিক প্রশ্ন তৈরি করো যাতে কোনো প্রশ্নের পুনরাবৃত্তি না হয়।`
+          : '';
+
+      const userPrompt = `নিচের বিবরণ অনুযায়ী প্রশ্নপত্র ও হ্যান্ড-নোট তৈরি করো:
 
 - শ্রেণি: ${classLevel}
 - বিষয়: ${subject}
 - অধ্যায় / টপিক: ${chapter}
 - প্রশ্ন সেট: ${setCode}
 - পরীক্ষার নাম: ${examTitle}
-- মোট প্রশ্ন চাহিদা:
-  * সৃজনশীল প্রশ্ন (cqQuestions): ঠিক ${cqCount}টি
-  * সংক্ষিপ্ত প্রশ্ন (shortQuestions): ঠিক ${shortCount}টি
-  * বহুনির্বাচনী প্রশ্ন (mcqQuestions): ঠিক ${mcqCount}টি
-  ${isEnglish ? `* ইংরেজি বিশেষ Grammar & Vocabulary আইটেম (englishItems): ঠিক ${effectiveEnglishItems}টি (ফোকাস: ${englishFocus}, নির্বাচিত টপিক: ${englishTopics.length > 0 ? englishTopics.join(', ') : 'Grammar & Vocabulary combined'})` : '* englishItems: খালি অ্যারে [] রাখো।'}
-
-আবশ্যিক বণ্টন:
-- মোট প্রশ্ন = ${totalQuestions}টি -> সহজ (২০%): ${diffSplit.easy}টি, মধ্যমান (৩০%): ${diffSplit.medium}টি, কঠিন (৫০%): ${diffSplit.hard}টি।
-${minDiagrams > 0 ? `- ডায়াগ্রাম / চিত্রযুক্ত প্রশ্ন: কমপক্ষে ${minDiagrams}টি প্রশ্নে অবশ্যই নির্ভুল svgDiagram এবং diagramCaption দিতে হবে (শুধুমাত্র ${diagramTypeLabels.join(', ')} বিভাগে চিত্র যুক্ত করো)।` : '- ডায়াগ্রাম / চিত্র: সব বিভাগে svgDiagram খালি স্ট্রিং "" রাখো।'}
-${customInstructions ? `- শিক্ষকের অতিরিক্ত নির্দেশনা: ${customInstructions}` : ''}
+- ঠিক যতগুলো প্রশ্ন তৈরি করতে হবে:
+  * সৃজনশীল প্রশ্ন (cqQuestions): ঠিক ${chunk.cqCount}টি
+  * সংক্ষিপ্ত প্রশ্ন (shortQuestions): ঠিক ${chunk.shortCount}টি
+  * বহুনির্বাচনী প্রশ্ন (mcqQuestions): ঠিক ${chunk.mcqCount}টি
+  ${isEnglish && chunk.englishItemCount > 0 ? `* ইংরেজি Grammar & Vocabulary (englishItems): ঠিক ${chunk.englishItemCount}টি (ফোকাস: ${englishFocus}, টপিক: ${englishTopics.length > 0 ? englishTopics.join(', ') : 'Grammar & Vocabulary'})` : '* englishItems: খালি অ্যারে [] রাখো।'}
+- কাঠিন্য বণ্টন: সহজ ${chunkSplit.easy}টি, মধ্যমান ${chunkSplit.medium}টি, কঠিন ${chunkSplit.hard}টি।
+${chunkMinDiagrams > 0 ? `- ডায়াগ্রাম: অন্তত ${chunkMinDiagrams}টি প্রশ্নে svgDiagram দাও (${diagramTypeLabels.join(', ')})।` : '- ডায়াগ্রাম: svgDiagram খালি "" রাখো।'}${batchHint}${customInstructions ? `\n- অতিরিক্ত নির্দেশনা: ${customInstructions}` : ''}
 
 সব JSON ফিল্ড যথাযথভাবে পূরণ করো।`;
 
-    const response = await generateWithFallback(ai, userPrompt, systemInstruction);
-    const rawText = response.text;
-    if (!rawText) {
-      throw new ServiceError(500, 'AI থেকে কোনো উত্তর পাওয়া যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।');
-    }
+      const response = await generateWithFallback(ai, userPrompt, systemInstruction);
+      const rawText = response.text;
+      if (!rawText) {
+        throw new ServiceError(500, 'AI থেকে কোনো উত্তর পাওয়া যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।');
+      }
+      return { parsed: parseJsonSafe(rawText), chunk, chunkSplit };
+    });
 
-    const parsed = parseJsonSafe(rawText);
-
+    const nowTs = Date.now();
+    const diffSplit = calculateDifficultySplit(totalQuestions);
     let runningIndex = 0;
-    const cqQuestions = (Array.isArray(parsed.cqQuestions) ? parsed.cqQuestions : [])
-      .slice(0, cqCount)
-      .map((q: any, idx: number) => {
+
+    const cqQuestions: any[] = [];
+    const shortQuestions: any[] = [];
+    const mcqQuestions: any[] = [];
+    const englishItems: any[] = [];
+    let curriculumNote = '';
+
+    for (const { parsed, chunk } of chunkOutputs) {
+      if (!curriculumNote && parsed?.curriculumNote) {
+        curriculumNote = String(parsed.curriculumNote);
+      }
+
+      const cqs = (Array.isArray(parsed?.cqQuestions) ? parsed.cqQuestions : []).slice(0, chunk.cqCount);
+      for (const q of cqs) {
+        const idx = cqQuestions.length;
         const difficulty = normalizeDifficulty(q.difficulty, runningIndex++, diffSplit);
         const svgDiagram =
           enableDiagrams && allowedDiagramTypes.has('cq') ? sanitizeSvg(q.svgDiagram) : undefined;
-        return {
-          id: `cq-${idx + 1}-${Date.now()}`,
+        cqQuestions.push({
+          id: `cq-${idx + 1}-${nowTs}-${Math.random().toString(36).slice(2, 6)}`,
           number: idx + 1,
           difficulty,
           topicTag: String(q.topicTag || chapter),
@@ -522,17 +604,20 @@ ${customInstructions ? `- শিক্ষকের অতিরিক্ত ন�
               };
             }
           ),
-        };
-      });
+        });
+      }
 
-    const shortQuestions = (Array.isArray(parsed.shortQuestions) ? parsed.shortQuestions : [])
-      .slice(0, shortCount)
-      .map((q: any, idx: number) => {
+      const shorts = (Array.isArray(parsed?.shortQuestions) ? parsed.shortQuestions : []).slice(
+        0,
+        chunk.shortCount
+      );
+      for (const q of shorts) {
+        const idx = shortQuestions.length;
         const difficulty = normalizeDifficulty(q.difficulty, runningIndex++, diffSplit);
         const svgDiagram =
           enableDiagrams && allowedDiagramTypes.has('short') ? sanitizeSvg(q.svgDiagram) : undefined;
-        return {
-          id: `short-${idx + 1}-${Date.now()}`,
+        shortQuestions.push({
+          id: `short-${idx + 1}-${nowTs}-${Math.random().toString(36).slice(2, 6)}`,
           number: idx + 1,
           difficulty,
           topicTag: String(q.topicTag || chapter),
@@ -541,17 +626,20 @@ ${customInstructions ? `- শিক্ষকের অতিরিক্ত ন�
           diagramCaption: svgDiagram ? String(q.diagramCaption || `চিত্র: ${chapter}`) : undefined,
           svgDiagram,
           handNote: formatHandNoteObject(q.handNote),
-        };
-      });
+        });
+      }
 
-    const mcqQuestions = (Array.isArray(parsed.mcqQuestions) ? parsed.mcqQuestions : [])
-      .slice(0, mcqCount)
-      .map((q: any, idx: number) => {
+      const mcqs = (Array.isArray(parsed?.mcqQuestions) ? parsed.mcqQuestions : []).slice(
+        0,
+        chunk.mcqCount
+      );
+      for (const q of mcqs) {
+        const idx = mcqQuestions.length;
         const difficulty = normalizeDifficulty(q.difficulty, runningIndex++, diffSplit);
         const svgDiagram =
           enableDiagrams && allowedDiagramTypes.has('mcq') ? sanitizeSvg(q.svgDiagram) : undefined;
-        return {
-          id: `mcq-${idx + 1}-${Date.now()}`,
+        mcqQuestions.push({
+          id: `mcq-${idx + 1}-${nowTs}-${Math.random().toString(36).slice(2, 6)}`,
           number: idx + 1,
           difficulty,
           topicTag: String(q.topicTag || chapter),
@@ -571,29 +659,33 @@ ${customInstructions ? `- শিক্ষকের অতিরিক্ত ন�
             | 'গ'
             | 'ঘ',
           handNote: formatHandNoteObject(q.handNote),
-        };
-      });
+        });
+      }
 
-    const englishItems = isEnglish
-      ? (Array.isArray(parsed.englishItems) ? parsed.englishItems : [])
-          .slice(0, effectiveEnglishItems)
-          .map((item: any, idx: number) => {
-            const difficulty = normalizeDifficulty(item.difficulty, runningIndex++, diffSplit);
-            return {
-              id: `eng-${idx + 1}-${Date.now()}`,
-              number: idx + 1,
-              category: item.category === 'Vocabulary' ? 'Vocabulary' : 'Grammar',
-              subType: String(item.subType || 'Grammar Practice'),
-              difficulty,
-              marks: Number(item.marks || 1),
-              instruction: cleanHandNoteText(item.instruction),
-              promptText: cleanHandNoteText(item.promptText),
-              options: Array.isArray(item.options) ? item.options.map(cleanHandNoteText) : undefined,
-              correctAnswer: cleanHandNoteText(item.correctAnswer),
-              handNote: formatHandNoteObject(item.handNote),
-            };
-          })
-      : [];
+      if (isEnglish) {
+        const engs = (Array.isArray(parsed?.englishItems) ? parsed.englishItems : []).slice(
+          0,
+          chunk.englishItemCount
+        );
+        for (const item of engs) {
+          const idx = englishItems.length;
+          const difficulty = normalizeDifficulty(item.difficulty, runningIndex++, diffSplit);
+          englishItems.push({
+            id: `eng-${idx + 1}-${nowTs}-${Math.random().toString(36).slice(2, 6)}`,
+            number: idx + 1,
+            category: item.category === 'Vocabulary' ? 'Vocabulary' : 'Grammar',
+            subType: String(item.subType || 'Grammar Practice'),
+            difficulty,
+            marks: Number(item.marks || 1),
+            instruction: cleanHandNoteText(item.instruction),
+            promptText: cleanHandNoteText(item.promptText),
+            options: Array.isArray(item.options) ? item.options.map(cleanHandNoteText) : undefined,
+            correctAnswer: cleanHandNoteText(item.correctAnswer),
+            handNote: formatHandNoteObject(item.handNote),
+          });
+        }
+      }
+    }
 
     const allItems = [...cqQuestions, ...shortQuestions, ...mcqQuestions, ...englishItems];
     const actualTotal = allItems.length || 1;
@@ -615,7 +707,7 @@ ${customInstructions ? `- শিক্ষকের অতিরিক্ত ন�
       englishItems.reduce((acc: number, i: { marks: number }) => acc + i.marks, 0);
 
     return res.status(200).json({
-      id: `paper-${Date.now()}`,
+      id: `paper-${nowTs}`,
       createdAt: new Date().toISOString(),
       institutionName,
       examTitle,
@@ -625,9 +717,8 @@ ${customInstructions ? `- শিক্ষকের অতিরিক্ত ন�
       setCode,
       duration,
       totalMarks,
-      curriculumNote: String(
-        parsed.curriculumNote || 'জাতীয় শিক্ষাক্রম ও পাঠ্যপুস্তক বোর্ড (NCTB) অনুযায়ী প্রণীত।'
-      ),
+      curriculumNote:
+        curriculumNote || 'জাতীয় শিক্ষাক্রম ও পাঠ্যপুস্তক বোর্ড (NCTB) অনুযায়ী প্রণীত।',
       isScience,
       isMath,
       isEnglish,

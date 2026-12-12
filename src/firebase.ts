@@ -709,7 +709,12 @@ export async function saveUserPaper(
     id: safeId,
   };
 
-  const firestoreDoc = {
+  let cqList = stripUndefined((paper.cqQuestions || []).slice(0, 100));
+  let shortList = stripUndefined((paper.shortQuestions || []).slice(0, 100));
+  let mcqList = stripUndefined((paper.mcqQuestions || []).slice(0, 100));
+  let engList = stripUndefined((paper.englishItems || []).slice(0, 100));
+
+  const buildFirestoreDoc = () => ({
     id: safeId,
     ownerId: uid,
     clientCreatedAt: clampStr(paper.createdAt || new Date().toISOString(), 64),
@@ -722,17 +727,40 @@ export async function saveUserPaper(
     chapter: clampStr(paper.chapter, 200),
     setCode: clampStr(paper.setCode, 80),
     duration: clampStr(paper.duration, 80),
-    totalMarks: Math.max(0, Math.min(1000, Number(paper.totalMarks || 0))),
+    totalMarks: Math.max(0, Math.min(5000, Number(paper.totalMarks || 0))),
     curriculumNote: clampStr(paper.curriculumNote, 2000),
     isScience: Boolean(paper.isScience),
     isMath: Boolean(paper.isMath),
     isEnglish: Boolean(paper.isEnglish),
     summary: stripUndefined(paper.summary),
-    cqQuestions: stripUndefined((paper.cqQuestions || []).slice(0, 20)),
-    shortQuestions: stripUndefined((paper.shortQuestions || []).slice(0, 30)),
-    mcqQuestions: stripUndefined((paper.mcqQuestions || []).slice(0, 50)),
-    englishItems: stripUndefined((paper.englishItems || []).slice(0, 40)),
-  };
+    cqQuestions: cqList,
+    shortQuestions: shortList,
+    mcqQuestions: mcqList,
+    englishItems: engList,
+  });
+
+  let firestoreDoc = buildFirestoreDoc();
+  const estBytes = () => new TextEncoder().encode(JSON.stringify(firestoreDoc)).length;
+
+  // Guard Firestore 1 MiB document size limit for massive 100+ question sets
+  if (estBytes() > 880_000) {
+    cqList = cqList.map((q) => {
+      const copy = { ...q };
+      delete copy.svgDiagram;
+      return copy;
+    });
+    shortList = shortList.map((q) => {
+      const copy = { ...q };
+      delete copy.svgDiagram;
+      return copy;
+    });
+    mcqList = mcqList.map((q) => {
+      const copy = { ...q };
+      delete copy.svgDiagram;
+      return copy;
+    });
+    firestoreDoc = buildFirestoreDoc();
+  }
 
   try {
     await setDoc(doc(db, 'users', uid, 'papers', safeId), firestoreDoc);

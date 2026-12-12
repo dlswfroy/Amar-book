@@ -115,19 +115,19 @@ service cloud.firestore {
         && data.chapter is string && data.chapter.size() <= 200
         && data.setCode is string && data.setCode.size() <= 80
         && data.duration is string && data.duration.size() <= 80
-        && (data.totalMarks is int || data.totalMarks is float) && data.totalMarks >= 0 && data.totalMarks <= 1000
+        && (data.totalMarks is int || data.totalMarks is float) && data.totalMarks >= 0 && data.totalMarks <= 5000
         && data.curriculumNote is string && data.curriculumNote.size() <= 2000
         && data.isScience is bool
         && data.isMath is bool
         && data.isEnglish is bool
         && data.summary is map && data.summary.keys().size() <= 15
-        && data.cqQuestions is list && data.cqQuestions.size() <= 20
+        && data.cqQuestions is list && data.cqQuestions.size() <= 100
         && (data.cqQuestions.size() == 0 || data.cqQuestions[0] is map)
-        && data.shortQuestions is list && data.shortQuestions.size() <= 30
+        && data.shortQuestions is list && data.shortQuestions.size() <= 100
         && (data.shortQuestions.size() == 0 || data.shortQuestions[0] is map)
-        && data.mcqQuestions is list && data.mcqQuestions.size() <= 50
+        && data.mcqQuestions is list && data.mcqQuestions.size() <= 100
         && (data.mcqQuestions.size() == 0 || data.mcqQuestions[0] is map)
-        && data.englishItems is list && data.englishItems.size() <= 40
+        && data.englishItems is list && data.englishItems.size() <= 100
         && (data.englishItems.size() == 0 || data.englishItems[0] is map);
     }
 
