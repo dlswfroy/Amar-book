@@ -1,5 +1,15 @@
-import React, { useMemo, useState } from 'react';
-import { Loader2, Sparkles, SlidersHorizontal, BookCheck, Compass } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Loader2,
+  Sparkles,
+  SlidersHorizontal,
+  BookCheck,
+  Compass,
+  ChevronDown,
+  Check,
+  Search,
+  X,
+} from 'lucide-react';
 import {
   CLASS_LEVELS,
   ENGLISH_GRAMMAR_TOPICS,
@@ -36,7 +46,11 @@ export const GeneratorForm: React.FC<GeneratorFormProps> = ({
 
   const [selectedSubjectId, setSelectedSubjectId] = useState<string>('science');
   const [customSubject, setCustomSubject] = useState<string>('');
-  const [chapter, setChapter] = useState<string>('উন্নততর জীবনধারা');
+  const [chapter, setChapter] = useState<string>('১ম অধ্যায়: উন্নততর জীবনধারা');
+  const [useCustomChapter, setUseCustomChapter] = useState<boolean>(false);
+  const [chapterDropdownOpen, setChapterDropdownOpen] = useState<boolean>(false);
+  const [chapterSearch, setChapterSearch] = useState<string>('');
+  const chapterDropdownRef = useRef<HTMLDivElement>(null);
 
   const [setCode, setSetCode] = useState<string>('সেট - ক');
   const [cqCount, setCqCount] = useState<number>(2);
@@ -69,6 +83,12 @@ export const GeneratorForm: React.FC<GeneratorFormProps> = ({
   const [duration, setDuration] = useState<string>('২ ঘণ্টা ৩০ মিনিট');
   const [customInstructions, setCustomInstructions] = useState<string>('');
 
+  const availableSubjects = useMemo(() => {
+    if (useCustomClass) return SUBJECT_PRESETS;
+    const filtered = SUBJECT_PRESETS.filter((sub) => Boolean(sub.chaptersByClass[classLevel]?.length));
+    return filtered.length > 0 ? filtered : SUBJECT_PRESETS;
+  }, [classLevel, useCustomClass]);
+
   const activeSubjectName = useMemo(() => {
     if (selectedSubjectId === 'custom') {
       return customSubject.trim() || 'সাধারণ জ্ঞান';
@@ -86,32 +106,110 @@ export const GeneratorForm: React.FC<GeneratorFormProps> = ({
     if (selectedSubjectId === 'custom') return [];
     const preset = SUBJECT_PRESETS.find((s) => s.id === selectedSubjectId);
     if (!preset) return [];
-    return (
-      preset.chaptersByClass[classLevel] ||
-      Object.values(preset.chaptersByClass).flat().slice(0, 6)
-    );
-  }, [selectedSubjectId, classLevel]);
+    if (!useCustomClass && preset.chaptersByClass[classLevel]) {
+      return preset.chaptersByClass[classLevel];
+    }
+    const seen = new Set<string>();
+    const allChapters: string[] = [];
+    for (const list of Object.values(preset.chaptersByClass)) {
+      for (const ch of list) {
+        if (!seen.has(ch)) {
+          seen.add(ch);
+          allChapters.push(ch);
+        }
+      }
+    }
+    return allChapters;
+  }, [selectedSubjectId, classLevel, useCustomClass]);
+
+  const filteredChapters = useMemo(() => {
+    const q = chapterSearch.trim().toLowerCase();
+    if (!q) return chapterSuggestions;
+    return chapterSuggestions.filter((item) => item.toLowerCase().includes(q));
+  }, [chapterSuggestions, chapterSearch]);
+
+  // Close chapter dropdown on outside click or Escape key
+  useEffect(() => {
+    if (!chapterDropdownOpen) return;
+
+    const handleOutside = (e: MouseEvent) => {
+      if (chapterDropdownRef.current && !chapterDropdownRef.current.contains(e.target as Node)) {
+        setChapterDropdownOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setChapterDropdownOpen(false);
+      }
+    };
+
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [chapterDropdownOpen]);
 
   const totalQuestions = cqCount + shortCount + mcqCount + (isEnglish ? englishItemCount : 0);
 
-  const handleSubjectChange = (newId: string) => {
-    setSelectedSubjectId(newId);
-    const preset = SUBJECT_PRESETS.find((s) => s.id === newId);
-    if (preset) {
-      const list = preset.chaptersByClass[classLevel] || Object.values(preset.chaptersByClass).flat();
-      if (list && list.length > 0) {
+  const applySubjectDefaults = (subjectId: string, targetClass: string, isCustomCls: boolean) => {
+    const preset = SUBJECT_PRESETS.find((s) => s.id === subjectId);
+    if (!preset) return;
+    const list =
+      (!isCustomCls ? preset.chaptersByClass[targetClass] : undefined) ||
+      Object.values(preset.chaptersByClass).flat();
+    if (list && list.length > 0 && !useCustomChapter) {
+      setChapter(list[0]);
+    }
+    if (preset.category === 'english') {
+      setCqCount(1);
+      setShortCount(2);
+      setMcqCount(2);
+      setEnglishItemCount(6);
+    } else if (preset.category === 'science' || preset.category === 'math') {
+      setEnableDiagrams(true);
+      setEnableEquations(true);
+    }
+  };
+
+  const handleClassChange = (newClass: string) => {
+    setClassLevel(newClass);
+    setChapterDropdownOpen(false);
+    setChapterSearch('');
+
+    if (selectedSubjectId === 'custom') return;
+
+    const nextAvailable = SUBJECT_PRESETS.filter((sub) =>
+      Boolean(sub.chaptersByClass[newClass]?.length)
+    );
+    const currentStillValid = nextAvailable.some((sub) => sub.id === selectedSubjectId);
+    const targetSubjectId = currentStillValid
+      ? selectedSubjectId
+      : nextAvailable[0]?.id || selectedSubjectId;
+
+    if (targetSubjectId !== selectedSubjectId) {
+      setSelectedSubjectId(targetSubjectId);
+      applySubjectDefaults(targetSubjectId, newClass, false);
+    } else {
+      const preset = SUBJECT_PRESETS.find((s) => s.id === targetSubjectId);
+      const list = preset?.chaptersByClass[newClass];
+      if (list && list.length > 0 && !useCustomChapter) {
         setChapter(list[0]);
       }
-      if (preset.category === 'english') {
-        setCqCount(1);
-        setShortCount(2);
-        setMcqCount(2);
-        setEnglishItemCount(6);
-      } else if (preset.category === 'science' || preset.category === 'math') {
-        setEnableDiagrams(true);
-        setEnableEquations(true);
-      }
     }
+  };
+
+  const handleSubjectChange = (newId: string) => {
+    setSelectedSubjectId(newId);
+    setChapterDropdownOpen(false);
+    setChapterSearch('');
+    if (newId === 'custom') {
+      setChapter('');
+      return;
+    }
+    setUseCustomChapter(false);
+    applySubjectDefaults(newId, classLevel, useCustomClass);
   };
 
   const toggleEnglishTopic = (topic: string) => {
@@ -153,22 +251,30 @@ export const GeneratorForm: React.FC<GeneratorFormProps> = ({
     });
   };
 
+  const fullBookOptionLabel = 'সম্পূর্ণ বই (সকল অধ্যায় সমন্বিত)';
+
   return (
     <form
       onSubmit={handleSubmit}
       className="bg-white border border-slate-200 rounded-xl p-5 space-y-5 shadow-xs"
     >
-
       {/* Class Level */}
       <div className="space-y-2">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <label htmlFor="class-select" className="block text-sm font-semibold text-slate-800">
             শ্রেণি নির্বাচন
           </label>
           <button
             type="button"
-            onClick={() => setUseCustomClass(!useCustomClass)}
-            className="text-xs font-medium text-emerald-700 hover:underline whitespace-nowrap shrink-0"
+            onClick={() => {
+              const nextCustom = !useCustomClass;
+              setUseCustomClass(nextCustom);
+              setChapterDropdownOpen(false);
+              if (!nextCustom) {
+                handleClassChange(classLevel);
+              }
+            }}
+            className="text-xs font-medium text-emerald-700 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
           >
             {useCustomClass ? 'তালিকা থেকে বাছুন' : 'কাস্টম শ্রেণি লিখুন'}
           </button>
@@ -186,7 +292,7 @@ export const GeneratorForm: React.FC<GeneratorFormProps> = ({
           <select
             id="class-select"
             value={classLevel}
-            onChange={(e) => setClassLevel(e.target.value)}
+            onChange={(e) => handleClassChange(e.target.value)}
             className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
           >
             {CLASS_LEVELS.map((cls) => (
@@ -200,16 +306,21 @@ export const GeneratorForm: React.FC<GeneratorFormProps> = ({
 
       {/* Subject Selection */}
       <div className="space-y-2">
-        <label htmlFor="subject-select" className="block text-sm font-semibold text-slate-800">
-          বিষয় নির্বাচন
-        </label>
+        <div className="flex items-center justify-between gap-2">
+          <label htmlFor="subject-select" className="block text-sm font-semibold text-slate-800">
+            বিষয় নির্বাচন
+          </label>
+          <span className="text-xs text-slate-500 font-mono-num whitespace-nowrap">
+            {toBnDigits(availableSubjects.length)}টি পাঠ্যবই
+          </span>
+        </div>
         <select
           id="subject-select"
           value={selectedSubjectId}
           onChange={(e) => handleSubjectChange(e.target.value)}
           className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
         >
-          {SUBJECT_PRESETS.map((sub) => (
+          {availableSubjects.map((sub) => (
             <option key={sub.id} value={sub.id}>
               {sub.name}
             </option>
@@ -229,37 +340,163 @@ export const GeneratorForm: React.FC<GeneratorFormProps> = ({
         )}
       </div>
 
-      {/* Chapter / Topic */}
-      <div className="space-y-2">
-        <label htmlFor="chapter-input" className="block text-sm font-semibold text-slate-800">
-          অধ্যায় বা টপিক
-        </label>
-        <input
-          id="chapter-input"
-          type="text"
-          value={chapter}
-          onChange={(e) => setChapter(e.target.value)}
-          placeholder="অধ্যায়ের নাম বা নির্দিষ্ট টপিক লিখুন"
-          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
-          required
-        />
-        {chapterSuggestions.length > 0 && (
-          <div className="flex flex-wrap gap-1.5 pt-1">
-            {chapterSuggestions.map((item) => (
-              <button
-                key={item}
-                type="button"
-                onClick={() => setChapter(item)}
-                className={`px-2.5 py-1 text-xs rounded-md border transition-colors text-left ${
-                  chapter === item
-                    ? 'bg-emerald-50 border-emerald-500 text-emerald-800 font-semibold'
-                    : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
-                }`}
-              >
-                {item}
-              </button>
-            ))}
+      {/* Chapter Dropdown Button & Optional Custom Input */}
+      <div className="space-y-2" ref={chapterDropdownRef}>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-baseline gap-1.5 min-w-0">
+            <label htmlFor="chapter-control" className="block text-sm font-semibold text-slate-800 whitespace-nowrap">
+              অধ্যায় নির্বাচন
+            </label>
+            {chapterSuggestions.length > 0 && !useCustomChapter && (
+              <span className="text-xs text-slate-500 font-mono-num whitespace-nowrap">
+                ({toBnDigits(chapterSuggestions.length)}টি অধ্যায়)
+              </span>
+            )}
           </div>
+          {chapterSuggestions.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                const nextCustom = !useCustomChapter;
+                setUseCustomChapter(nextCustom);
+                setChapterDropdownOpen(false);
+                if (!nextCustom && !chapterSuggestions.includes(chapter) && chapter !== fullBookOptionLabel) {
+                  setChapter(chapterSuggestions[0]);
+                }
+              }}
+              className="text-xs font-medium text-emerald-700 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {useCustomChapter ? 'ড্রপডাউন তালিকা' : 'নিজে লিখুন'}
+            </button>
+          )}
+        </div>
+
+        {chapterSuggestions.length > 0 && !useCustomChapter ? (
+          <div className="relative">
+            <button
+              id="chapter-control"
+              type="button"
+              aria-haspopup="listbox"
+              aria-expanded={chapterDropdownOpen}
+              onClick={() => setChapterDropdownOpen((prev) => !prev)}
+              className={`w-full min-h-[42px] flex items-center justify-between gap-2 rounded-lg border bg-white px-3 py-2 text-sm text-left transition-colors cursor-pointer ${
+                chapterDropdownOpen
+                  ? 'border-emerald-600 ring-2 ring-emerald-600/20 text-slate-900'
+                  : 'border-slate-300 hover:border-slate-400 text-slate-900'
+              }`}
+            >
+              <span className="truncate font-medium">
+                {chapter || 'অধ্যায়ের তালিকা থেকে নির্বাচন করুন'}
+              </span>
+              <ChevronDown
+                className={`w-4 h-4 text-slate-500 shrink-0 transition-transform duration-150 ${
+                  chapterDropdownOpen ? 'rotate-180 text-emerald-700' : ''
+                }`}
+                aria-hidden="true"
+              />
+            </button>
+
+            {chapterDropdownOpen && (
+              <div
+                role="listbox"
+                aria-label="অধ্যায়ের তালিকা"
+                className="absolute z-20 left-0 right-0 mt-1.5 rounded-xl border border-slate-200 bg-white shadow-lg overflow-hidden"
+              >
+                {chapterSuggestions.length > 8 && (
+                  <div className="p-2 border-b border-slate-100 bg-slate-50/70">
+                    <div className="relative flex items-center">
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 pointer-events-none" aria-hidden="true" />
+                      <input
+                        type="text"
+                        value={chapterSearch}
+                        onChange={(e) => setChapterSearch(e.target.value)}
+                        placeholder="অধ্যায় বা পাঠের নাম খুঁজুন..."
+                        className="w-full rounded-md border border-slate-200 bg-white pl-8 pr-7 py-1.5 text-xs text-slate-900 focus:border-emerald-600 focus:outline-none"
+                        autoFocus
+                      />
+                      {chapterSearch && (
+                        <button
+                          type="button"
+                          onClick={() => setChapterSearch('')}
+                          aria-label="খোঁজা মুছুন"
+                          className="absolute right-2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                <div className="max-h-72 overflow-y-auto divide-y divide-slate-100">
+                  {filteredChapters.length === 0 ? (
+                    <div className="px-3 py-4 text-center text-xs text-slate-500">
+                      কোনো অধ্যায় খুঁজে পাওয়া যায়নি।
+                    </div>
+                  ) : (
+                    filteredChapters.map((item) => {
+                      const active = chapter === item;
+                      return (
+                        <button
+                          key={item}
+                          type="button"
+                          role="option"
+                          aria-selected={active}
+                          onClick={() => {
+                            setChapter(item);
+                            setChapterDropdownOpen(false);
+                            setChapterSearch('');
+                          }}
+                          className={`w-full min-h-[40px] px-3 py-2 text-xs sm:text-[13px] flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-emerald-50 text-emerald-900 font-semibold'
+                              : 'text-slate-700 hover:bg-slate-50'
+                          }`}
+                        >
+                          <span className="leading-snug">{item}</span>
+                          {active && (
+                            <Check className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
+                          )}
+                        </button>
+                      );
+                    })
+                  )}
+
+                  {!chapterSearch.trim() && (
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected={chapter === fullBookOptionLabel}
+                      onClick={() => {
+                        setChapter(fullBookOptionLabel);
+                        setChapterDropdownOpen(false);
+                      }}
+                      className={`w-full min-h-[40px] px-3 py-2 text-xs sm:text-[13px] flex items-center justify-between gap-2 text-left transition-colors cursor-pointer bg-slate-50/50 ${
+                        chapter === fullBookOptionLabel
+                          ? 'bg-emerald-50 text-emerald-900 font-semibold'
+                          : 'text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      <span>{fullBookOptionLabel}</span>
+                      {chapter === fullBookOptionLabel && (
+                        <Check className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
+                      )}
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        ) : (
+          <input
+            id="chapter-control"
+            type="text"
+            value={chapter}
+            onChange={(e) => setChapter(e.target.value)}
+            placeholder="অধ্যায়ের নাম বা নির্দিষ্ট টপিক লিখুন"
+            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
+            required
+          />
         )}
       </div>
 
