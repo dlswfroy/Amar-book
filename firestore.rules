@@ -21,6 +21,10 @@ service cloud.firestore {
       return isVerifiedUser() && request.auth.uid == userId;
     }
 
+    function isAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'fuvoroy9@gmail.com';
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -34,13 +38,35 @@ service cloud.firestore {
     }
 
     function isValidUserProfile(data, userId) {
-      return data.keys().hasAll(['uid', 'displayName', 'email', 'photoURL', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'createdAt', 'updatedAt'])
-        && data.uid is string && data.uid == userId && data.uid == request.auth.uid
+      return data.keys().hasAll([
+          'uid', 'displayName', 'email', 'photoURL', 'role',
+          'canGenerate', 'canUploadFile', 'isBlocked', 'isOnline',
+          'lastSeenAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'email', 'photoURL', 'role',
+          'canGenerate', 'canUploadFile', 'isBlocked', 'isOnline',
+          'lastSeenAt', 'createdAt', 'updatedAt'
+        ])
+        && data.uid is string && data.uid == userId
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
         && data.email is string && data.email.size() <= 160
         && data.photoURL is string && data.photoURL.size() <= 500
+        && data.role in ['admin', 'user']
+        && data.canGenerate is bool
+        && data.canUploadFile is bool
+        && data.isBlocked is bool
+        && data.isOnline is bool
+        && data.lastSeenAt is timestamp
         && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAccessSetting(data) {
+      return data.keys().hasAll(['autoApproveNewUsers', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['autoApproveNewUsers', 'updatedBy', 'updatedAt'])
+        && data.autoApproveNewUsers is bool
+        && data.updatedBy is string && data.updatedBy.size() <= 160
         && data.updatedAt is timestamp;
     }
 
@@ -87,21 +113,73 @@ service cloud.firestore {
         && (data.englishItems.size() == 0 || data.englishItems[0] is map);
     }
 
-    match /users/{userId} {
-      allow get: if isVerifiedOwner(userId) && isValidId(userId);
+    match /appSettings/{settingId} {
+      allow get: if isVerifiedUser() && settingId == 'access';
       allow list: if false;
+      allow create, update: if isAdmin()
+        && settingId == 'access'
+        && isValidAccessSetting(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /users/{userId} {
+      allow get: if (isVerifiedOwner(userId) || isAdmin()) && isValidId(userId);
+      allow list: if isAdmin();
       allow create: if isVerifiedOwner(userId)
         && isValidId(userId)
         && isValidUserProfile(incoming(), userId)
+        && incoming().uid == request.auth.uid
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
-      allow update: if isVerifiedOwner(userId)
-        && isValidId(userId)
-        && isValidUserProfile(incoming(), userId)
-        && incoming().uid == existing().uid
-        && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoURL', 'updatedAt']);
+        && incoming().lastSeenAt == request.time
+        && incoming().isBlocked == false
+        && (
+          (isAdmin() && incoming().role == 'admin' && incoming().canGenerate == true && incoming().canUploadFile == true)
+          || (
+            incoming().role == 'user'
+            && (
+              (incoming().canGenerate == false && incoming().canUploadFile == false)
+              || (
+                incoming().canGenerate == true
+                && incoming().canUploadFile == true
+                && (
+                  !exists(/databases/$(database)/documents/appSettings/access)
+                  || get(/databases/$(database)/documents/appSettings/access).data.autoApproveNewUsers == true
+                )
+              )
+            )
+          )
+        );
+      allow update: if isValidId(userId) && isValidUserProfile(incoming(), userId) && (
+        // Action 1: Owner updates own display info or online presence heartbeat (cannot touch RBAC fields)
+        (
+          isVerifiedOwner(userId)
+          && incoming().uid == existing().uid
+          && incoming().role == existing().role
+          && incoming().canGenerate == existing().canGenerate
+          && incoming().canUploadFile == existing().canUploadFile
+          && incoming().isBlocked == existing().isBlocked
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().lastSeenAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoURL', 'isOnline', 'lastSeenAt', 'updatedAt'])
+        )
+        ||
+        // Action 2: Admin updates user permissions or block status
+        (
+          isAdmin()
+          && incoming().uid == existing().uid
+          && incoming().displayName == existing().displayName
+          && incoming().email == existing().email
+          && incoming().photoURL == existing().photoURL
+          && incoming().createdAt == existing().createdAt
+          && incoming().lastSeenAt == existing().lastSeenAt
+          && incoming().isOnline == existing().isOnline
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'canGenerate', 'canUploadFile', 'isBlocked', 'updatedAt'])
+        )
+      );
       allow delete: if false;
 
       match /papers/{paperId} {
@@ -113,7 +191,8 @@ service cloud.firestore {
           && isValidQuestionPaper(incoming(), userId, paperId)
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
-          && exists(/databases/$(database)/documents/users/$(userId));
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && get(/databases/$(database)/documents/users/$(userId)).data.isBlocked == false;
         allow update: if isVerifiedOwner(userId)
           && isValidId(userId)
           && isValidId(paperId)

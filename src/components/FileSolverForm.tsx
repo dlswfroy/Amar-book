@@ -8,6 +8,11 @@ interface FileSolverFormProps {
   onSolveFiles: (req: SolveFileRequest) => Promise<void>;
   isLoading: boolean;
   errorMessage: string | null;
+  accessRestriction?: {
+    reason: string;
+    actionLabel?: string;
+    onAction?: () => void;
+  } | null;
 }
 
 const MAX_FILES = 5;
@@ -83,6 +88,7 @@ export const FileSolverForm: React.FC<FileSolverFormProps> = ({
   onSolveFiles,
   isLoading,
   errorMessage,
+  accessRestriction,
 }) => {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [files, setFiles] = useState<UploadedFilePayload[]>([]);
@@ -394,10 +400,25 @@ export const FileSolverForm: React.FC<FileSolverFormProps> = ({
         </div>
       )}
 
+      {accessRestriction && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-2">
+          <span className="leading-relaxed">{accessRestriction.reason}</span>
+          {accessRestriction.actionLabel && accessRestriction.onAction && (
+            <button
+              type="button"
+              onClick={accessRestriction.onAction}
+              className="rounded-md bg-emerald-600 hover:bg-emerald-700 px-2.5 py-1 text-[11px] font-semibold text-white whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {accessRestriction.actionLabel}
+            </button>
+          )}
+        </div>
+      )}
+
       <button
         type="submit"
-        disabled={isLoading || files.length === 0}
-        className="w-full flex items-center justify-center gap-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 px-4 py-2.5 text-sm font-semibold text-white transition-colors cursor-pointer"
+        disabled={isLoading || files.length === 0 || Boolean(accessRestriction)}
+        className="w-full flex items-center justify-center gap-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 px-4 py-2.5 text-sm font-semibold text-white transition-colors cursor-pointer disabled:cursor-not-allowed"
       >
         {isLoading ? (
           <>

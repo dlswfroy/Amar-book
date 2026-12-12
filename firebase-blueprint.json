@@ -2,7 +2,7 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Authenticated user profile storing account identity and display metadata.",
+      "description": "Authenticated user profile storing identity, online presence, and admin-managed permissions.",
       "type": "object",
       "properties": {
         "uid": {
@@ -13,32 +13,79 @@
         },
         "displayName": {
           "type": "string",
-          "maxLength": 120,
-          "description": "User display name."
+          "maxLength": 120
         },
         "email": {
           "type": "string",
           "format": "email",
-          "maxLength": 160,
-          "description": "Private verified user email address."
+          "maxLength": 160
         },
         "photoURL": {
           "type": "string",
-          "maxLength": 500,
-          "description": "Optional profile avatar URL."
+          "maxLength": 500
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "user"]
+        },
+        "canGenerate": {
+          "type": "boolean"
+        },
+        "canUploadFile": {
+          "type": "boolean"
+        },
+        "isBlocked": {
+          "type": "boolean"
+        },
+        "isOnline": {
+          "type": "boolean"
+        },
+        "lastSeenAt": {
+          "type": "string",
+          "format": "date-time"
         },
         "createdAt": {
           "type": "string",
-          "format": "date-time",
-          "description": "Server creation timestamp."
+          "format": "date-time"
         },
         "updatedAt": {
           "type": "string",
-          "format": "date-time",
-          "description": "Server last-updated timestamp."
+          "format": "date-time"
         }
       },
-      "required": ["uid", "displayName", "email", "photoURL", "createdAt", "updatedAt"]
+      "required": [
+        "uid",
+        "displayName",
+        "email",
+        "photoURL",
+        "role",
+        "canGenerate",
+        "canUploadFile",
+        "isBlocked",
+        "isOnline",
+        "lastSeenAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AppAccessSettings": {
+      "title": "AppAccessSettings",
+      "description": "Global access control policy managed by admin.",
+      "type": "object",
+      "properties": {
+        "autoApproveNewUsers": {
+          "type": "boolean"
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["autoApproveNewUsers", "updatedBy", "updatedAt"]
     },
     "QuestionPaper": {
       "title": "QuestionPaper",
@@ -48,29 +95,24 @@
         "id": {
           "type": "string",
           "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "Unique question paper ID matching document ID."
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "ownerId": {
           "type": "string",
           "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "Owner Firebase Auth UID."
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "clientCreatedAt": {
           "type": "string",
-          "maxLength": 64,
-          "description": "ISO timestamp string for UI display."
+          "maxLength": 64
         },
         "createdAt": {
           "type": "string",
-          "format": "date-time",
-          "description": "Server creation timestamp."
+          "format": "date-time"
         },
         "updatedAt": {
           "type": "string",
-          "format": "date-time",
-          "description": "Server update timestamp."
+          "format": "date-time"
         },
         "institutionName": {
           "type": "string",
@@ -117,24 +159,19 @@
           "type": "boolean"
         },
         "summary": {
-          "type": "object",
-          "description": "Difficulty and diagram summary map."
+          "type": "object"
         },
         "cqQuestions": {
-          "type": "array",
-          "description": "List of Creative Questions (max 20)."
+          "type": "array"
         },
         "shortQuestions": {
-          "type": "array",
-          "description": "List of Short Questions (max 30)."
+          "type": "array"
         },
         "mcqQuestions": {
-          "type": "array",
-          "description": "List of MCQ Questions (max 50)."
+          "type": "array"
         },
         "englishItems": {
-          "type": "array",
-          "description": "List of English Grammar and Vocabulary items (max 40)."
+          "type": "array"
         }
       },
       "required": [
@@ -166,11 +203,15 @@
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Private user profile document accessible only to the verified owner."
+      "description": "User profile, presence heartbeat, and admin-managed generation/upload permissions."
     },
     "/users/{userId}/papers/{paperId}": {
       "schema": { "$ref": "#/entities/QuestionPaper" },
       "description": "Saved question papers and hand-note sets belonging to the verified user."
+    },
+    "/appSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/AppAccessSettings" },
+      "description": "Admin-managed global access policy document (/appSettings/access)."
     }
   }
 }

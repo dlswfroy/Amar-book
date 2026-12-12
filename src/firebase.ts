@@ -1,9 +1,14 @@
 import { initializeApp } from 'firebase/app';
 import {
+  createUserWithEmailAndPassword,
   getAuth,
   GoogleAuthProvider,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
+  updateProfile,
   type User,
 } from 'firebase/auth';
 import {
@@ -15,13 +20,18 @@ import {
   getDocs,
   getFirestore,
   limit,
+  onSnapshot,
   query,
   serverTimestamp,
   setDoc,
+  Timestamp,
+  updateDoc,
   where,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 import type { GeneratedQuestionPaper } from './types/question';
+
+export const ADMIN_EMAIL = 'fuvoroy9@gmail.com';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
@@ -53,6 +63,23 @@ export interface FirestoreErrorInfo {
       email?: string | null;
     }[];
   };
+}
+
+export interface UserProfileRecord {
+  uid: string;
+  displayName: string;
+  email: string;
+  photoURL: string;
+  role: 'admin' | 'user';
+  canGenerate: boolean;
+  canUploadFile: boolean;
+  isBlocked: boolean;
+  isOnline: boolean;
+  lastSeenMs: number;
+}
+
+export interface AppAccessSettings {
+  autoApproveNewUsers: boolean;
 }
 
 export function handleFirestoreError(
@@ -118,66 +145,276 @@ function sanitizeDocId(rawId: string): string {
   return cleaned || `paper-${Date.now()}`;
 }
 
+function mapAuthError(error: unknown, fallback: string): Error {
+  const code = (error as { code?: string })?.code || '';
+  if (code === 'auth/popup-closed-by-user') {
+    return new Error('লগইন পপআপ বন্ধ করা হয়েছে।');
+  }
+  if (code === 'auth/popup-blocked') {
+    return new Error('ব্রাউজারে পপআপ ব্লক করা আছে। অনুগ্রহ করে পপআপ অনুমতি দিয়ে আবার চেষ্টা করুন।');
+  }
+  if (code === 'auth/unauthorized-domain') {
+    const host = typeof window !== 'undefined' ? window.location.hostname : '';
+    return new Error(
+      `এই ডোমেইনটি (${host}) Firebase Console-এ Authorized Domains তালিকায় যুক্ত নেই। Firebase Console -> Authentication -> Settings -> Authorized domains-এ "${host}" যোগ করুন।`
+    );
+  }
+  if (code === 'auth/operation-not-allowed') {
+    return new Error(
+      'Firebase Console-এ Email/Password লগইন চালু করা নেই। Firebase Console -> Authentication -> Sign-in method -> Email/Password চালু (Enable) করুন।'
+    );
+  }
+  if (code === 'auth/email-already-in-use') {
+    return new Error('এই ইমেইল দিয়ে ইতিমধ্যেই অ্যাকাউন্ট খোলা আছে। অনুগ্রহ করে লগইন করুন।');
+  }
+  if (code === 'auth/invalid-email') {
+    return new Error('ইমেইল ঠিকানাটি সঠিক নয়।');
+  }
+  if (code === 'auth/weak-password') {
+    return new Error('পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।');
+  }
+  if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
+    return new Error('ইমেইল বা পাসওয়ার্ড সঠিক নয়।');
+  }
+  if (code === 'auth/too-many-requests') {
+    return new Error('অনেকবার চেষ্টা করা হয়েছে। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।');
+  }
+  return new Error(fallback);
+}
+
 export async function signInWithGoogle(): Promise<User> {
   try {
     const result = await signInWithPopup(auth, googleProvider);
-    await ensureUserProfile(result.user);
+    if (result.user.emailVerified) {
+      await ensureUserProfile(result.user);
+    }
     return result.user;
   } catch (error: unknown) {
-    const code = (error as { code?: string })?.code || '';
-    if (code === 'auth/popup-closed-by-user') {
-      throw new Error('লগইন পপআপ বন্ধ করা হয়েছে।');
+    throw mapAuthError(error, 'Google লগইন করতে সমস্যা হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।');
+  }
+}
+
+export async function signUpWithEmail(name: string, email: string, password: string): Promise<User> {
+  try {
+    const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+    const trimmedName = name.trim();
+    if (trimmedName) {
+      await updateProfile(cred.user, { displayName: trimmedName });
     }
-    if (code === 'auth/popup-blocked') {
-      throw new Error('ব্রাউজারে পপআপ ব্লক করা আছে। অনুগ্রহ করে পপআপ অনুমতি দিয়ে আবার চেষ্টা করুন।');
+    await sendEmailVerification(cred.user);
+    return cred.user;
+  } catch (error: unknown) {
+    throw mapAuthError(error, 'নতুন অ্যাকাউন্ট তৈরি করতে সমস্যা হয়েছে।');
+  }
+}
+
+export async function signInWithEmail(email: string, password: string): Promise<User> {
+  try {
+    const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+    if (cred.user.emailVerified) {
+      await ensureUserProfile(cred.user);
     }
-    if (code === 'auth/unauthorized-domain') {
-      const host = typeof window !== 'undefined' ? window.location.hostname : '';
-      throw new Error(
-        `এই ডোমেইনটি (${host}) Firebase Console-এ Authorized Domains তালিকায় যুক্ত নেই। Firebase Console -> Authentication -> Settings -> Authorized domains-এ "${host}" যোগ করুন।`
-      );
-    }
-    throw new Error('Google লগইন করতে সমস্যা হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।');
+    return cred.user;
+  } catch (error: unknown) {
+    throw mapAuthError(error, 'ইমেইল দিয়ে লগইন করতে সমস্যা হয়েছে।');
+  }
+}
+
+export async function resendVerificationEmail(): Promise<void> {
+  if (!auth.currentUser) {
+    throw new Error('প্রথমে লগইন করুন।');
+  }
+  try {
+    await sendEmailVerification(auth.currentUser);
+  } catch (error: unknown) {
+    throw mapAuthError(error, 'যাচাই ইমেইল পাঠানো যায়নি। কিছুক্ষণ পর আবার চেষ্টা করুন।');
+  }
+}
+
+export async function sendPasswordReset(email: string): Promise<void> {
+  try {
+    await sendPasswordResetEmail(auth, email.trim());
+  } catch (error: unknown) {
+    throw mapAuthError(error, 'পাসওয়ার্ড রিসেট ইমেইল পাঠানো যায়নি।');
   }
 }
 
 export async function signOutUser(): Promise<void> {
+  if (auth.currentUser && auth.currentUser.emailVerified) {
+    await setUserOnlineStatus(auth.currentUser.uid, false).catch(() => {});
+  }
   await signOut(auth);
 }
 
+export async function fetchAccessSettings(): Promise<AppAccessSettings> {
+  const path = 'appSettings/access';
+  try {
+    const snap = await getDoc(doc(db, 'appSettings', 'access'));
+    if (snap.exists()) {
+      return {
+        autoApproveNewUsers: Boolean(snap.data().autoApproveNewUsers),
+      };
+    }
+    return { autoApproveNewUsers: true };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function updateAccessSettings(
+  adminEmail: string,
+  autoApproveNewUsers: boolean
+): Promise<void> {
+  const path = 'appSettings/access';
+  try {
+    await setDoc(doc(db, 'appSettings', 'access'), {
+      autoApproveNewUsers,
+      updatedBy: clampStr(adminEmail, 160),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
 export async function ensureUserProfile(user: User): Promise<void> {
+  if (!user.emailVerified) return;
+
   const uid = user.uid;
   const userPath = `users/${uid}`;
   const userRef = doc(db, 'users', uid);
 
-  const payloadBase = {
-    uid,
-    displayName: clampStr(user.displayName || user.email?.split('@')[0] || 'ব্যবহারকারী', 120),
-    email: clampStr(user.email || '', 160),
-    photoURL: clampStr(user.photoURL || '', 500),
-  };
+  const displayName = clampStr(user.displayName || user.email?.split('@')[0] || 'ব্যবহারকারী', 120);
+  const email = clampStr(user.email || '', 160);
+  const photoURL = clampStr(user.photoURL || '', 500);
 
   try {
     const snap = await getDoc(userRef);
     if (snap.exists()) {
-      await setDoc(
-        userRef,
-        {
-          ...payloadBase,
-          createdAt: snap.data().createdAt || serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        },
-        { merge: true }
-      );
+      await updateDoc(userRef, {
+        displayName,
+        email,
+        photoURL,
+        isOnline: true,
+        lastSeenAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
     } else {
+      const isBootstrapAdmin = email === ADMIN_EMAIL;
+      let autoApprove = true;
+      if (!isBootstrapAdmin) {
+        try {
+          const settings = await fetchAccessSettings();
+          autoApprove = settings.autoApproveNewUsers;
+        } catch {
+          autoApprove = true;
+        }
+      }
+
       await setDoc(userRef, {
-        ...payloadBase,
+        uid,
+        displayName,
+        email,
+        photoURL,
+        role: isBootstrapAdmin ? 'admin' : 'user',
+        canGenerate: isBootstrapAdmin ? true : autoApprove,
+        canUploadFile: isBootstrapAdmin ? true : autoApprove,
+        isBlocked: false,
+        isOnline: true,
+        lastSeenAt: serverTimestamp(),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, userPath);
+  }
+}
+
+export async function setUserOnlineStatus(uid: string, isOnline: boolean): Promise<void> {
+  const userPath = `users/${uid}`;
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      isOnline,
+      lastSeenAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, userPath);
+  }
+}
+
+function mapUserDoc(data: Record<string, any>, fallbackUid: string): UserProfileRecord {
+  const lastSeenRaw = data.lastSeenAt;
+  const lastSeenMs =
+    lastSeenRaw instanceof Timestamp
+      ? lastSeenRaw.toMillis()
+      : typeof lastSeenRaw?.toMillis === 'function'
+        ? lastSeenRaw.toMillis()
+        : 0;
+
+  return {
+    uid: String(data.uid || fallbackUid),
+    displayName: String(data.displayName || 'ব্যবহারকারী'),
+    email: String(data.email || ''),
+    photoURL: String(data.photoURL || ''),
+    role: data.role === 'admin' ? 'admin' : 'user',
+    canGenerate: Boolean(data.canGenerate),
+    canUploadFile: Boolean(data.canUploadFile),
+    isBlocked: Boolean(data.isBlocked),
+    isOnline: Boolean(data.isOnline),
+    lastSeenMs,
+  };
+}
+
+export function subscribeUserProfile(
+  uid: string,
+  onProfile: (profile: UserProfileRecord | null) => void
+): () => void {
+  const userPath = `users/${uid}`;
+  return onSnapshot(
+    doc(db, 'users', uid),
+    (snap) => {
+      if (!snap.exists()) {
+        onProfile(null);
+        return;
+      }
+      onProfile(mapUserDoc(snap.data(), snap.id));
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.GET, userPath);
+    }
+  );
+}
+
+export function subscribeAllUsers(onUsers: (users: UserProfileRecord[]) => void): () => void {
+  const usersPath = 'users';
+  const q = query(collection(db, 'users'), limit(100));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list = snapshot.docs.map((d) => mapUserDoc(d.data(), d.id));
+      list.sort((a, b) => b.lastSeenMs - a.lastSeenMs);
+      onUsers(list);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, usersPath);
+    }
+  );
+}
+
+export async function updateUserPermissions(
+  uid: string,
+  patch: Partial<Pick<UserProfileRecord, 'canGenerate' | 'canUploadFile' | 'isBlocked'>>
+): Promise<void> {
+  const userPath = `users/${uid}`;
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      ...patch,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, userPath);
   }
 }
 
