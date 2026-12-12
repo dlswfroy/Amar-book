@@ -4,6 +4,7 @@ import {
   ADMIN_EMAIL,
   auth,
   ensureUserProfile,
+  refreshUserProfileOnce,
   resendVerificationEmail,
   sendPasswordReset,
   setUserOnlineStatus,
@@ -30,6 +31,7 @@ interface AuthContextValue {
   signUpEmail: (name: string, email: string, password: string) => Promise<boolean>;
   resendVerification: () => Promise<void>;
   refreshVerification: () => Promise<boolean>;
+  recheckApproval: () => Promise<boolean>;
   resetPassword: (email: string) => Promise<boolean>;
   logout: () => Promise<void>;
   clearAuthMessages: () => void;
@@ -197,6 +199,27 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const recheckApproval = async (): Promise<boolean> => {
+    if (!user) return false;
+    setAuthError(null);
+    setAuthNotice(null);
+    try {
+      const fresh = await refreshUserProfileOnce(user.uid);
+      setUserProfile(fresh);
+      setProfileReady(true);
+      const approved = Boolean(
+        fresh && !fresh.isBlocked && (fresh.canGenerate || fresh.canUploadFile)
+      );
+      if (!approved) {
+        setAuthNotice('এখনো অ্যাডমিন আপনার ইমেইলটি অনুমোদন করেননি। অনুমোদনের সাথে সাথে এই পাতা স্বয়ংক্রিয়ভাবে খুলে যাবে।');
+      }
+      return approved;
+    } catch (err: unknown) {
+      setAuthError(err instanceof Error ? err.message : 'অনুমোদন যাচাই করা যায়নি। আবার চেষ্টা করুন।');
+      return false;
+    }
+  };
+
   const resetPassword = async (email: string): Promise<boolean> => {
     setIsSigningIn(true);
     setAuthError(null);
@@ -227,7 +250,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setAuthNotice(null);
   };
 
-  const isAdmin = Boolean(isEmailVerified && user?.email === ADMIN_EMAIL);
+  const isAdmin = Boolean(isEmailVerified && user?.email?.toLowerCase() === ADMIN_EMAIL);
 
   return (
     <AuthContext.Provider
@@ -246,6 +269,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         signUpEmail,
         resendVerification,
         refreshVerification,
+        recheckApproval,
         resetPassword,
         logout,
         clearAuthMessages,

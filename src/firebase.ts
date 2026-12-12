@@ -275,7 +275,7 @@ export async function fetchAccessSettings(): Promise<AppAccessSettings> {
         autoApproveNewUsers: Boolean(snap.data().autoApproveNewUsers),
       };
     }
-    return { autoApproveNewUsers: true };
+    return { autoApproveNewUsers: false };
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
   }
@@ -307,14 +307,6 @@ async function resolveInitialUserPermissions(
     return { canGenerate: true, canUploadFile: true };
   }
 
-  let autoApprove = true;
-  try {
-    const settings = await fetchAccessSettings();
-    autoApprove = settings.autoApproveNewUsers;
-  } catch {
-    autoApprove = true;
-  }
-
   if (normalized) {
     try {
       const preSnap = await getDoc(doc(db, 'approvedEmails', normalized));
@@ -328,6 +320,14 @@ async function resolveInitialUserPermissions(
     } catch {
       // Ignore if not pre-approved
     }
+  }
+
+  let autoApprove = false;
+  try {
+    const settings = await fetchAccessSettings();
+    autoApprove = settings.autoApproveNewUsers;
+  } catch {
+    autoApprove = false;
   }
 
   return { canGenerate: autoApprove, canUploadFile: autoApprove };
@@ -465,6 +465,19 @@ function mapUserDoc(data: Record<string, any>, fallbackUid: string): UserProfile
   };
 }
 
+export async function refreshUserProfileOnce(uid: string): Promise<UserProfileRecord | null> {
+  const userPath = `users/${uid}`;
+  try {
+    const snap = await getDocFromServer(doc(db, 'users', uid));
+    if (!snap.exists()) {
+      return null;
+    }
+    return mapUserDoc(snap.data(), snap.id);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, userPath);
+  }
+}
+
 export function subscribeUserProfile(
   uid: string,
   onProfile: (profile: UserProfileRecord | null) => void
@@ -554,6 +567,20 @@ export async function approveUserByEmail(
       approvedBy: clampStr(adminEmail, 160),
       updatedAt: serverTimestamp(),
     });
+
+    if (normalized !== ADMIN_EMAIL) {
+      const usersSnap = await getDocs(query(collection(db, 'users'), limit(100)));
+      const matches = usersSnap.docs.filter(
+        (d) => String(d.data()?.email || '').trim().toLowerCase() === normalized
+      );
+      for (const matchDoc of matches) {
+        await updateUserPermissions(matchDoc.id, {
+          canGenerate: options.canGenerate,
+          canUploadFile: options.canUploadFile,
+          isBlocked: false,
+        });
+      }
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -564,6 +591,19 @@ export async function revokeApprovedEmail(targetEmail: string): Promise<void> {
   const path = `approvedEmails/${normalized}`;
   try {
     await deleteDoc(doc(db, 'approvedEmails', normalized));
+
+    if (normalized !== ADMIN_EMAIL) {
+      const usersSnap = await getDocs(query(collection(db, 'users'), limit(100)));
+      const matches = usersSnap.docs.filter(
+        (d) => String(d.data()?.email || '').trim().toLowerCase() === normalized
+      );
+      for (const matchDoc of matches) {
+        await updateUserPermissions(matchDoc.id, {
+          canGenerate: false,
+          canUploadFile: false,
+        });
+      }
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

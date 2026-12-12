@@ -165,10 +165,8 @@ service cloud.firestore {
         || (
           data.canGenerate == true
           && data.canUploadFile == true
-          && (
-            !exists(/databases/$(database)/documents/appSettings/access)
-            || get(/databases/$(database)/documents/appSettings/access).data.autoApproveNewUsers == true
-          )
+          && exists(/databases/$(database)/documents/appSettings/access)
+          && get(/databases/$(database)/documents/appSettings/access).data.autoApproveNewUsers == true
         )
         || (
           request.auth.token.email != null

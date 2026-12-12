@@ -7,6 +7,7 @@ import {
   Loader2,
   MailPlus,
   ShieldCheck,
+  ShieldOff,
   Sparkles,
   Trash2,
   Users,
@@ -54,10 +55,12 @@ export const AdminDashboardView: React.FC = () => {
   const { user, isAdmin } = useAuth();
   const [users, setUsers] = useState<UserProfileRecord[]>([]);
   const [approvedEmails, setApprovedEmails] = useState<ApprovedEmailRecord[]>([]);
-  const [autoApprove, setAutoApprove] = useState<boolean>(true);
+  const [autoApprove, setAutoApprove] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
   const [savingPolicy, setSavingPolicy] = useState<boolean>(false);
   const [busyUid, setBusyUid] = useState<string | null>(null);
+  const [confirmRevokeAll, setConfirmRevokeAll] = useState<boolean>(false);
+  const [revokingAll, setRevokingAll] = useState<boolean>(false);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [noticeText, setNoticeText] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
@@ -113,8 +116,11 @@ export const AdminDashboardView: React.FC = () => {
   const permittedUsersCount = users.filter(
     (u) => !u.isBlocked && (u.canGenerate || u.canUploadFile)
   ).length;
+  const nonAdminPermittedUsers = users.filter(
+    (u) => u.email.toLowerCase() !== ADMIN_EMAIL && !u.isBlocked && (u.canGenerate || u.canUploadFile)
+  );
   const pendingApprovalUsers = users.filter(
-    (u) => u.email !== ADMIN_EMAIL && !u.isBlocked && !u.canGenerate && !u.canUploadFile
+    (u) => u.email.toLowerCase() !== ADMIN_EMAIL && !u.isBlocked && !u.canGenerate && !u.canUploadFile
   );
 
   const handleToggleAutoApprove = async () => {
@@ -186,7 +192,7 @@ export const AdminDashboardView: React.FC = () => {
   };
 
   const handleQuickApproveUser = async (target: UserProfileRecord) => {
-    if (target.email === ADMIN_EMAIL) return;
+    if (target.email.toLowerCase() === ADMIN_EMAIL) return;
     setBusyUid(target.uid);
     setErrorText(null);
     setNoticeText(null);
@@ -210,11 +216,65 @@ export const AdminDashboardView: React.FC = () => {
     }
   };
 
+  const handleRevokeUserAccess = async (target: UserProfileRecord) => {
+    if (target.email.toLowerCase() === ADMIN_EMAIL) return;
+    setBusyUid(target.uid);
+    setErrorText(null);
+    setNoticeText(null);
+    try {
+      await updateUserPermissions(target.uid, {
+        canGenerate: false,
+        canUploadFile: false,
+      });
+      const isListed = approvedEmails.some(
+        (item) => item.email.toLowerCase() === target.email.trim().toLowerCase()
+      );
+      if (isListed && target.email) {
+        await revokeApprovedEmail(target.email);
+      }
+      setNoticeText(`${target.email} এর সাইট প্রবেশ ও ব্যবহারের অনুমোদন বন্ধ করা হয়েছে।`);
+    } catch (err: unknown) {
+      setErrorText(err instanceof Error ? err.message : 'ইউজারের অ্যাক্সেস বন্ধ করা যায়নি।');
+    } finally {
+      setBusyUid(null);
+    }
+  };
+
+  const handleRevokeAllNonAdminUsers = async () => {
+    if (nonAdminPermittedUsers.length === 0) {
+      setConfirmRevokeAll(false);
+      return;
+    }
+    setRevokingAll(true);
+    setErrorText(null);
+    setNoticeText(null);
+    try {
+      for (const target of nonAdminPermittedUsers) {
+        await updateUserPermissions(target.uid, {
+          canGenerate: false,
+          canUploadFile: false,
+        });
+        const isListed = approvedEmails.some(
+          (item) => item.email.toLowerCase() === target.email.trim().toLowerCase()
+        );
+        if (isListed && target.email) {
+          await revokeApprovedEmail(target.email);
+        }
+      }
+      setConfirmRevokeAll(false);
+      setNoticeText('সকল সাধারণ ইউজারের অনুমোদন বন্ধ করা হয়েছে। এখন শুধু আপনার অনুমোদিত ইমেইলগুলোই প্রবেশ করতে পারবে।');
+    } catch (err: unknown) {
+      setErrorText(err instanceof Error ? err.message : 'সবার অ্যাক্সেস বন্ধ করতে সমস্যা হয়েছে।');
+    } finally {
+      setRevokingAll(false);
+    }
+  };
+
   const handleTogglePermission = async (
     target: UserProfileRecord,
     field: 'canGenerate' | 'canUploadFile' | 'isBlocked'
   ) => {
-    if (target.email === ADMIN_EMAIL && field === 'isBlocked') return;
+    if (target.email.toLowerCase() === ADMIN_EMAIL) return;
     setBusyUid(target.uid);
     setErrorText(null);
     setNoticeText(null);
@@ -446,9 +506,47 @@ export const AdminDashboardView: React.FC = () => {
 
       {/* Registered User Management List */}
       <div className="rounded-xl border border-slate-200 bg-white shadow-xs overflow-hidden">
-        <div className="border-b border-slate-100 px-4 sm:px-5 py-3.5 flex items-center justify-between">
-          <h2 className="text-sm font-bold text-slate-900">নিবন্ধিত সকল ইউজারের তালিকা ও নিয়ন্ত্রণ</h2>
-          <span className="text-xs text-slate-500">তাৎক্ষণিক লাইভ আপডেট</span>
+        <div className="border-b border-slate-100 px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-bold text-slate-900">নিবন্ধিত সকল ইউজারের তালিকা ও নিয়ন্ত্রণ</h2>
+            <p className="text-[11px] text-slate-500">তাৎক্ষণিক লাইভ আপডেট</p>
+          </div>
+
+          {nonAdminPermittedUsers.length > 0 && (
+            confirmRevokeAll ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-medium text-red-700">
+                  সকল সাধারণ ইউজারের অ্যাক্সেস বন্ধ করবেন?
+                </span>
+                <button
+                  type="button"
+                  disabled={revokingAll}
+                  onClick={() => void handleRevokeAllNonAdminUsers()}
+                  className="inline-flex items-center gap-1 rounded-lg bg-red-600 hover:bg-red-700 px-2.5 py-1 text-xs font-semibold text-white cursor-pointer"
+                >
+                  {revokingAll && <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />}
+                  <span>হ্যাঁ, বন্ধ করুন</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={revokingAll}
+                  onClick={() => setConfirmRevokeAll(false)}
+                  className="rounded-lg border border-slate-300 bg-white hover:bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 cursor-pointer"
+                >
+                  বাতিল
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmRevokeAll(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 px-3 py-1.5 text-xs font-semibold text-red-700 transition-colors cursor-pointer"
+              >
+                <ShieldOff className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>সব সাধারণ ইউজার বন্ধ করুন</span>
+              </button>
+            )
+          )}
         </div>
 
         {loading ? (
@@ -464,8 +562,9 @@ export const AdminDashboardView: React.FC = () => {
           <div className="divide-y divide-slate-100">
             {users.map((u) => {
               const online = isUserCurrentlyOnline(u, nowMs);
-              const isSelfAdmin = u.email === ADMIN_EMAIL;
-              const isBusy = busyUid === u.uid;
+              const isSelfAdmin = u.email.toLowerCase() === ADMIN_EMAIL;
+              const isBusy = busyUid === u.uid || revokingAll;
+              const isApprovedUser = !isSelfAdmin && !u.isBlocked && (u.canGenerate || u.canUploadFile);
               const isPending = !isSelfAdmin && !u.isBlocked && !u.canGenerate && !u.canUploadFile;
 
               return (
@@ -491,9 +590,21 @@ export const AdminDashboardView: React.FC = () => {
                         <span className="text-sm font-bold text-slate-900 truncate">
                           {u.displayName}
                         </span>
-                        {isSelfAdmin && (
+                        {isSelfAdmin ? (
                           <span className="text-[11px] font-semibold text-emerald-700">
                             · অ্যাডমিন
+                          </span>
+                        ) : u.isBlocked ? (
+                          <span className="text-[11px] font-semibold text-red-700">
+                            · ব্লকড
+                          </span>
+                        ) : isApprovedUser ? (
+                          <span className="text-[11px] font-semibold text-sky-700">
+                            · অনুমোদিত
+                          </span>
+                        ) : (
+                          <span className="text-[11px] font-semibold text-amber-700">
+                            · অনুমোদনের অপেক্ষায়
                           </span>
                         )}
                         <span
@@ -533,6 +644,18 @@ export const AdminDashboardView: React.FC = () => {
                       >
                         <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>অনুমোদন দিন</span>
+                      </button>
+                    )}
+
+                    {isApprovedUser && (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleRevokeUserAccess(u)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 px-3 py-1.5 text-xs font-semibold text-amber-900 transition-colors cursor-pointer"
+                      >
+                        <ShieldOff className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>অ্যাক্সেস বন্ধ করুন</span>
                       </button>
                     )}
 

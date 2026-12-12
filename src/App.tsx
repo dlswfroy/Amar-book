@@ -2,11 +2,13 @@ import { useEffect, useState } from 'react';
 import {
   Ban,
   BookOpenCheck,
+  Clock3,
   Cloud,
   FileDown,
   FolderOpen,
   Loader2,
   LogOut,
+  RefreshCw,
   ShieldCheck,
   Sparkles,
   X,
@@ -40,6 +42,8 @@ export default function App() {
     isAdmin,
     authReady,
     authError,
+    authNotice,
+    recheckApproval,
     logout,
     clearAuthMessages,
   } = useAuth();
@@ -53,7 +57,15 @@ export default function App() {
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [isExportingPdf, setIsExportingPdf] = useState<boolean>(false);
   const [isSyncingCloud, setIsSyncingCloud] = useState<boolean>(false);
+  const [checkingApproval, setCheckingApproval] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const isApproved = Boolean(
+    isAdmin ||
+      (userProfile &&
+        !userProfile.isBlocked &&
+        (userProfile.canGenerate || userProfile.canUploadFile))
+  );
 
   // If user logs out or switches away from admin privileges, return cleanly to studio
   useEffect(() => {
@@ -62,10 +74,10 @@ export default function App() {
     }
   }, [activeTab, isAdmin]);
 
-  // Isolate each user's workspace: reset state on logout and load only this user's saved papers
+  // Isolate each user's workspace: reset state on logout/unapproved and load only approved user's saved papers
   useEffect(() => {
     if (!authReady) return;
-    if (!user || !isEmailVerified) {
+    if (!user || !isEmailVerified || !isApproved) {
       setSavedPapers([]);
       setActivePaper(null);
       setActiveTab('studio');
@@ -94,7 +106,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [authReady, user?.uid, isEmailVerified]);
+  }, [authReady, user?.uid, isEmailVerified, isApproved]);
 
   // 1. Initial auth hydration loader
   if (!authReady) {
@@ -113,8 +125,20 @@ export default function App() {
     return <LoginPage />;
   }
 
-  // 3. Blocked Account Gate
-  if (profileReady && userProfile?.isBlocked) {
+  // 3. Profile permission hydration loader (never flash main workspace before verifying access)
+  if (!isAdmin && !profileReady) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+        <div className="flex flex-col items-center gap-3 text-slate-600">
+          <Loader2 className="w-7 h-7 animate-spin text-emerald-600" aria-hidden="true" />
+          <p className="text-sm font-medium">আপনার অ্যাকাউন্টের অনুমোদন যাচাই হচ্ছে...</p>
+        </div>
+      </div>
+    );
+  }
+
+  // 4. Blocked Account Gate
+  if (!isAdmin && userProfile?.isBlocked) {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
         <div className="max-w-md w-full rounded-2xl border border-red-200 bg-white p-6 shadow-xs text-center space-y-4">
@@ -137,6 +161,89 @@ export default function App() {
             <span>লগআউট করুন</span>
           </button>
         </div>
+      </div>
+    );
+  }
+
+  // 5. Strict Site-Entry Admin Approval Gate (unapproved users stay completely outside the main site)
+  if (!isApproved) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+        <div className="max-w-md w-full rounded-2xl border border-amber-200 bg-white p-6 shadow-xs space-y-4">
+          <div className="text-center space-y-3">
+            <div className="w-12 h-12 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center mx-auto">
+              <Clock3 className="w-6 h-6" aria-hidden="true" />
+            </div>
+            <div className="space-y-1.5">
+              <h1 className="text-lg font-bold text-slate-900">অ্যাডমিন অনুমোদনের অপেক্ষায়</h1>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                আপনার ইমেইল যাচাই সম্পন্ন হয়েছে, কিন্তু মূল সাইটে প্রবেশের জন্য অ্যাডমিনের অনুমতি প্রয়োজন।
+              </p>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-center">
+            <p className="text-[11px] text-slate-500">আপনার লগইনকৃত ইমেইল</p>
+            <p className="text-xs font-mono font-semibold text-slate-900 mt-0.5 break-all">
+              {user.email}
+            </p>
+          </div>
+
+          <p className="text-xs text-slate-600 leading-relaxed text-center">
+            অ্যাডমিন আপনার ইমেইলটি অনুমোদন করার সাথে সাথেই স্বয়ংক্রিয়ভাবে মূল পাতা খুলে যাবে।
+          </p>
+
+          {authNotice && (
+            <div
+              role="status"
+              className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 text-center"
+            >
+              {authNotice}
+            </div>
+          )}
+
+          {authError && (
+            <div
+              role="alert"
+              className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800 text-center"
+            >
+              {authError}
+            </div>
+          )}
+
+          <div className="space-y-2 pt-1">
+            <button
+              type="button"
+              disabled={checkingApproval}
+              onClick={async () => {
+                setCheckingApproval(true);
+                try {
+                  await recheckApproval();
+                } finally {
+                  setCheckingApproval(false);
+                }
+              }}
+              className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400 px-4 py-2.5 text-sm font-semibold text-white transition-colors cursor-pointer"
+            >
+              {checkingApproval ? (
+                <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+              ) : (
+                <RefreshCw className="w-4 h-4" aria-hidden="true" />
+              )}
+              <span>অনুমোদন চেক করুন</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void logout()}
+              className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 px-4 py-2.5 text-sm font-semibold text-slate-700 transition-colors cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" aria-hidden="true" />
+              <span>অন্য অ্যাকাউন্ট দিয়ে লগইন (লগআউট)</span>
+            </button>
+          </div>
+        </div>
+        <OfflineIndicator />
       </div>
     );
   }
