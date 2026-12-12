@@ -186,6 +186,102 @@ export function cleanLatexToUnicode(text: string): string {
   return s.trim();
 }
 
+function hasTopLevelBengali(chunk: string): boolean {
+  let braceDepth = 0;
+  for (let i = 0; i < chunk.length; i++) {
+    const ch = chunk[i];
+    if (ch === '{' && chunk[i - 1] !== '\\') {
+      braceDepth++;
+      continue;
+    }
+    if (ch === '}' && chunk[i - 1] !== '\\') {
+      braceDepth = Math.max(0, braceDepth - 1);
+      continue;
+    }
+    if (braceDepth === 0 && /[\u0981-\u09E3]/.test(ch)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function repairUnbalancedDollars(input: string): string {
+  if (!input) return '';
+
+  const lines = normalizeLiteralNewlines(input).split('\n');
+  const repaired = lines.map((rawLine) => {
+    const line = rawLine;
+    if (!line.trim()) return line;
+
+    // Collect positions of single unescaped '$' (ignoring '$$')
+    const singleDollarIndices: number[] = [];
+    for (let i = 0; i < line.length; i++) {
+      if (line[i] === '$' && line[i - 1] !== '\\') {
+        if (line[i + 1] === '$') {
+          i++; // skip '$$'
+        } else {
+          singleDollarIndices.push(i);
+        }
+      }
+    }
+
+    // Zero single '$' and no '$$' — check for bare LaTeX equations like "= \frac{1}{\cos\theta}"
+    if (singleDollarIndices.length === 0 && !line.includes('$$')) {
+      const trimmed = line.trim();
+      const hasLatexCmd = /\\[a-zA-Z]{2,}/.test(trimmed);
+      if (hasLatexCmd && !hasTopLevelBengali(trimmed)) {
+        const m = trimmed.match(/^(.*?)([।.,;?!]*)$/);
+        const core = (m?.[1] || trimmed).trim();
+        const punct = m?.[2] || '';
+        return `$${core}$${punct}`;
+      }
+      return line;
+    }
+
+    if (singleDollarIndices.length % 2 === 0) {
+      return line;
+    }
+
+    const lastIdx = singleDollarIndices[singleDollarIndices.length - 1];
+    const before = line.slice(0, lastIdx);
+    const after = line.slice(lastIdx + 1);
+
+    // Case A: Opening '$' has content after it but forgot closing '$' (e.g. "বামপক্ষ $= b\sqrt{a^2 - 1}")
+    if (/(\\[a-zA-Z]+|\^|_|=|\{|\}|^[=\s]*[a-zA-Z0-9])/.test(after.trim())) {
+      let braceDepth = 0;
+      let splitAt = after.length;
+      for (let i = 0; i < after.length; i++) {
+        const ch = after[i];
+        if (ch === '{' && after[i - 1] !== '\\') braceDepth++;
+        else if (ch === '}' && after[i - 1] !== '\\') braceDepth = Math.max(0, braceDepth - 1);
+        else if (braceDepth === 0 && (/[\u0981-\u09E3]/.test(ch) || ch === '।')) {
+          splitAt = i;
+          break;
+        }
+      }
+
+      const mathPart = after.slice(0, splitAt).replace(/\s+$/, '');
+      const trailingSpace = after.slice(mathPart.length, splitAt);
+      const rest = after.slice(splitAt);
+      if (mathPart.trim().length > 0 && /(\\[a-zA-Z]+|\^|_|=|[a-zA-Z0-9])/.test(mathPart)) {
+        return `${before}$${mathPart}$${trailingSpace}${rest}`;
+      }
+    }
+
+    // Case B: Closing '$' is at the end (e.g. "= a$")
+    if (/^\s*[।.,;?!]*$/.test(after)) {
+      const eqMatch = before.match(/^(.*?)(=\s*.*)$/);
+      if (eqMatch && !hasTopLevelBengali(eqMatch[2])) {
+        return `${eqMatch[1]}$${eqMatch[2].trim()}$${after}`;
+      }
+    }
+
+    return line;
+  });
+
+  return repaired.join('\n');
+}
+
 function splitMathAwareEquals(line: string): string {
   const trimmed = line.trim();
   if (!trimmed) return '';
@@ -198,7 +294,6 @@ function splitMathAwareEquals(line: string): string {
   for (let i = 0; i < trimmed.length; i++) {
     const ch = trimmed[i];
     if (ch === '$' && trimmed[i - 1] !== '\\') {
-      // Skip $$ display blocks toggle cleanly
       if (trimmed[i + 1] === '$') {
         inDollar = !inDollar;
         i++;
@@ -225,15 +320,23 @@ function splitMathAwareEquals(line: string): string {
     }
   }
 
+  if (eqPositions.length < 2) {
+    return trimmed;
+  }
+
   const startsWithSideLabel = /^(বামপক্ষ|ডানপক্ষ|L\.H\.S\.?|R\.H\.S\.?)\b/i.test(trimmed);
-  // Determine which '=' signs should trigger a line break
-  // If starts with বামপক্ষ/ডানপক্ষ, keep the first '=' on line 1 (e.g., ডানপক্ষ = 4√ab), break on subsequent '='
-  // Otherwise break on '=' from the 2nd '=' onwards if there are >= 2 '=' signs (or >= 3 for short lines)
-  const splitStarts = startsWithSideLabel
-    ? eqPositions.slice(1)
-    : eqPositions.length >= 2 && trimmed.length > 36
-      ? eqPositions.slice(1)
-      : [];
+  const shouldAttemptSplit = startsWithSideLabel || trimmed.length > 36;
+  if (!shouldAttemptSplit) {
+    return trimmed;
+  }
+
+  // Only split on '=' from index 1 onwards when the chunk since the previous '=' is pure math
+  // (no Bengali prose words like "এবং b" separating two independent equations).
+  const splitStarts = eqPositions.slice(1).filter((eq, idx) => {
+    const prevEqIndex = eqPositions[idx].index;
+    const between = trimmed.slice(prevEqIndex + 1, eq.index);
+    return !hasTopLevelBengali(between);
+  });
 
   if (splitStarts.length === 0) {
     return trimmed;
@@ -266,12 +369,11 @@ function splitMathAwareEquals(line: string): string {
     if (openDollar && !rawChunk.endsWith('$')) {
       rawChunk = `${rawChunk}$`;
     }
-    // Remove empty $$ pairs if created at boundaries
     rawChunk = rawChunk.replace(/\$\s*\$/g, '').trim();
     if (rawChunk) {
       lines.push(rawChunk);
     }
-    cursor = eq.index; // starts right at '='
+    cursor = eq.index;
   }
 
   let tail = trimmed.slice(cursor).trim();
@@ -306,12 +408,14 @@ export function formatStepLines(text: string): string {
     .replace(/([।;])\s*(?=ধাপ\s*[০-৯0-9]+\s*[:ঃ])/g, '$1\n')
     .replace(/\s+(?=বামপক্ষ\s*=|ডানপক্ষ\s*=|L\.H\.S\.?\s*=|R\.H\.S\.?\s*=|∴|অতএব,|সুতরাং,)/g, '\n');
 
-  // Split chained equations so every '=' starts cleanly at the left of its line
+  // Split chained equations so every '=' starts cleanly at the left of its line, then repair any unclosed '$'
   s = s
     .split('\n')
     .map((line) => splitMathAwareEquals(line))
     .join('\n')
     .replace(/\n{3,}/g, '\n\n');
+
+  s = repairUnbalancedDollars(s);
 
   return s.trim();
 }

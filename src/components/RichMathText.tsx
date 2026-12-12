@@ -1,6 +1,6 @@
 import React from 'react';
 import katex from 'katex';
-import { normalizeLiteralNewlines } from '../utils/mathFormat';
+import { repairUnbalancedDollars } from '../utils/mathFormat';
 
 interface RichMathTextProps {
   text: string;
@@ -14,7 +14,7 @@ type Segment =
 
 function parseSegments(rawInput: string): Segment[] {
   if (!rawInput) return [];
-  const input = normalizeLiteralNewlines(rawInput);
+  const input = repairUnbalancedDollars(rawInput);
   const segments: Segment[] = [];
   const regex = /\$\$([\s\S]+?)\$\$|\$([^$\n]+?)\$/g;
   let lastIndex = 0;
@@ -78,7 +78,7 @@ export const RichMathText: React.FC<RichMathTextProps> = ({ text, className = ''
       rendered.push(
         <span
           key={idx}
-          className="block my-2 overflow-x-auto py-1 text-center"
+          className="block my-2 overflow-x-auto overflow-y-hidden py-1.5 text-center"
           dangerouslySetInnerHTML={{ __html: html }}
         />
       );
@@ -96,9 +96,9 @@ export const RichMathText: React.FC<RichMathTextProps> = ({ text, className = ''
     }
 
     rendered.push(
-      <span key={idx} className="inline-flex items-baseline max-w-full overflow-x-auto align-baseline mx-0.5">
-        <span dangerouslySetInnerHTML={{ __html: html }} />
-        {trailingPunct && <span className="shrink-0">{trailingPunct}</span>}
+      <span key={idx} className="inline align-baseline mx-0.5 max-w-full">
+        <span className="inline-block max-w-full align-baseline" dangerouslySetInnerHTML={{ __html: html }} />
+        {trailingPunct && <span className="inline">{trailingPunct}</span>}
       </span>
     );
   }
