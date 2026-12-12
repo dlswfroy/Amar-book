@@ -123,6 +123,14 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    function hasFullProfileSchema(data) {
+      return data.keys().hasAll([
+        'uid', 'displayName', 'email', 'photoURL', 'role',
+        'canGenerate', 'canUploadFile', 'isBlocked', 'isOnline',
+        'lastSeenAt', 'createdAt', 'updatedAt'
+      ]);
+    }
+
     match /users/{userId} {
       allow get: if (isVerifiedOwner(userId) || isAdmin()) && isValidId(userId);
       allow list: if isAdmin();
@@ -152,9 +160,10 @@ service cloud.firestore {
           )
         );
       allow update: if isValidId(userId) && isValidUserProfile(incoming(), userId) && (
-        // Action 1: Owner updates own display info or online presence heartbeat (cannot touch RBAC fields)
+        // Action 1a: Owner updates own display info or online presence heartbeat (cannot touch RBAC fields)
         (
           isVerifiedOwner(userId)
+          && hasFullProfileSchema(existing())
           && incoming().uid == existing().uid
           && incoming().role == existing().role
           && incoming().canGenerate == existing().canGenerate
@@ -166,9 +175,38 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoURL', 'isOnline', 'lastSeenAt', 'updatedAt'])
         )
         ||
-        // Action 2: Admin updates user permissions or block status
+        // Action 1b: Safe one-time migration backfill for legacy user profiles missing RBAC/presence fields
+        (
+          isVerifiedOwner(userId)
+          && !hasFullProfileSchema(existing())
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().lastSeenAt == request.time
+          && incoming().isBlocked == false
+          && (
+            (isAdmin() && incoming().role == 'admin' && incoming().canGenerate == true && incoming().canUploadFile == true)
+            || (
+              incoming().role == 'user'
+              && (
+                (incoming().canGenerate == false && incoming().canUploadFile == false)
+                || (
+                  incoming().canGenerate == true
+                  && incoming().canUploadFile == true
+                  && (
+                    !exists(/databases/$(database)/documents/appSettings/access)
+                    || get(/databases/$(database)/documents/appSettings/access).data.autoApproveNewUsers == true
+                  )
+                )
+              )
+            )
+          )
+        )
+        ||
+        // Action 2a: Admin updates user permissions or block status
         (
           isAdmin()
+          && hasFullProfileSchema(existing())
           && incoming().uid == existing().uid
           && incoming().displayName == existing().displayName
           && incoming().email == existing().email
@@ -178,6 +216,15 @@ service cloud.firestore {
           && incoming().isOnline == existing().isOnline
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'canGenerate', 'canUploadFile', 'isBlocked', 'updatedAt'])
+        )
+        ||
+        // Action 2b: Admin initializes missing RBAC/presence fields on legacy user doc
+        (
+          isAdmin()
+          && !hasFullProfileSchema(existing())
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
         )
       );
       allow delete: if false;

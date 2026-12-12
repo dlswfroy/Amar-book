@@ -19,6 +19,7 @@ interface AuthContextValue {
   user: User | null;
   isEmailVerified: boolean;
   userProfile: UserProfileRecord | null;
+  profileReady: boolean;
   isAdmin: boolean;
   authReady: boolean;
   isSigningIn: boolean;
@@ -40,6 +41,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [user, setUser] = useState<User | null>(null);
   const [isEmailVerified, setIsEmailVerified] = useState<boolean>(false);
   const [userProfile, setUserProfile] = useState<UserProfileRecord | null>(null);
+  const [profileReady, setProfileReady] = useState<boolean>(false);
   const [authReady, setAuthReady] = useState<boolean>(false);
   const [isSigningIn, setIsSigningIn] = useState<boolean>(false);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -50,27 +52,40 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setUser(nextUser);
       const verified = Boolean(nextUser?.emailVerified);
       setIsEmailVerified(verified);
-      setAuthReady(true);
-      if (nextUser && verified) {
-        void ensureUserProfile(nextUser).catch((err) => {
-          console.error('Failed to sync profile:', err);
-        });
-      } else {
+      if (!nextUser || !verified) {
         setUserProfile(null);
+        setProfileReady(false);
       }
+      setAuthReady(true);
     });
     return unsubscribe;
   }, []);
 
-  // Subscribe to live user permissions & maintain 90s online presence heartbeat
+  // Ensure user profile exists/migrates cleanly, then subscribe to live RBAC + presence heartbeat
   useEffect(() => {
     if (!authReady || !user || !isEmailVerified) {
       return;
     }
 
-    const unsubscribe = subscribeUserProfile(user.uid, (profile) => {
-      setUserProfile(profile);
-    });
+    let active = true;
+    let unsubscribeProfile: (() => void) | null = null;
+    setProfileReady(false);
+
+    void ensureUserProfile(user)
+      .catch((err) => {
+        console.error('Failed to sync profile:', err);
+        if (active) {
+          setAuthError('প্রোফাইল তথ্য সিঙ্ক করতে সমস্যা হয়েছে। অনুগ্রহ করে আবার লগইন করুন।');
+        }
+      })
+      .finally(() => {
+        if (!active) return;
+        unsubscribeProfile = subscribeUserProfile(user.uid, (profile) => {
+          if (!active) return;
+          setUserProfile(profile);
+          setProfileReady(true);
+        });
+      });
 
     const interval = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
@@ -86,7 +101,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     document.addEventListener('visibilitychange', handleVisibility);
 
     return () => {
-      unsubscribe();
+      active = false;
+      if (unsubscribeProfile) unsubscribeProfile();
       window.clearInterval(interval);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
@@ -101,7 +117,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setIsEmailVerified(Boolean(signedUser.emailVerified));
       return true;
     } catch (err: unknown) {
-      setAuthError(err instanceof Error ? err.message : 'লগইন ব্যর্থ হয়েছে।');
+      setAuthError(err instanceof Error ? err.message : 'Google লগইন ব্যর্থ হয়েছে।');
       return false;
     } finally {
       setIsSigningIn(false);
@@ -162,18 +178,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!auth.currentUser) return false;
     setAuthError(null);
     setAuthNotice(null);
-    await auth.currentUser.reload();
-    const refreshed = auth.currentUser;
-    if (refreshed.emailVerified) {
-      await refreshed.getIdToken(true);
-      setUser(refreshed);
-      setIsEmailVerified(true);
-      await ensureUserProfile(refreshed);
-      setAuthNotice('ইমেইল যাচাই সফল হয়েছে!');
-      return true;
+    try {
+      await auth.currentUser.reload();
+      const refreshed = auth.currentUser;
+      if (refreshed.emailVerified) {
+        await refreshed.getIdToken(true);
+        setUser(refreshed);
+        setIsEmailVerified(true);
+        await ensureUserProfile(refreshed);
+        setAuthNotice('ইমেইল যাচাই সফল হয়েছে!');
+        return true;
+      }
+      setAuthError('এখনও ইমেইল যাচাই সম্পন্ন হয়নি। অনুগ্রহ করে ইনবক্সের লিংকটিতে ক্লিক করে আবার চেক করুন।');
+      return false;
+    } catch (err: unknown) {
+      setAuthError(err instanceof Error ? err.message : 'যাচাই অবস্থা পরীক্ষা করা যায়নি। আবার চেষ্টা করুন।');
+      return false;
     }
-    setAuthError('এখনও ইমেইল যাচাই সম্পন্ন হয়নি। অনুগ্রহ করে ইনবক্সের লিংকটিতে ক্লিক করে আবার চেক করুন।');
-    return false;
   };
 
   const resetPassword = async (email: string): Promise<boolean> => {
@@ -196,6 +217,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setAuthError(null);
     setAuthNotice(null);
     setIsEmailVerified(false);
+    setUserProfile(null);
+    setProfileReady(false);
     await signOutUser();
   };
 
@@ -212,6 +235,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         user,
         isEmailVerified,
         userProfile,
+        profileReady,
         isAdmin,
         authReady,
         isSigningIn,

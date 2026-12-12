@@ -150,6 +150,9 @@ function mapAuthError(error: unknown, fallback: string): Error {
   if (code === 'auth/popup-closed-by-user') {
     return new Error('লগইন পপআপ বন্ধ করা হয়েছে।');
   }
+  if (code === 'auth/cancelled-popup-request') {
+    return new Error('লগইন পপআপ ইতিমধ্যেই চালু আছে। অনুগ্রহ করে পপআপ উইন্ডোটি দেখুন।');
+  }
   if (code === 'auth/popup-blocked') {
     return new Error('ব্রাউজারে পপআপ ব্লক করা আছে। অনুগ্রহ করে পপআপ অনুমতি দিয়ে আবার চেষ্টা করুন।');
   }
@@ -175,6 +178,15 @@ function mapAuthError(error: unknown, fallback: string): Error {
   }
   if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
     return new Error('ইমেইল বা পাসওয়ার্ড সঠিক নয়।');
+  }
+  if (code === 'auth/user-disabled') {
+    return new Error('এই অ্যাকাউন্টটি নিষ্ক্রিয় করা হয়েছে।');
+  }
+  if (code === 'auth/network-request-failed') {
+    return new Error('ইন্টারনেট সংযোগ বিচ্ছিন্ন বা ধীরগতির। নেটওয়ার্ক চেক করে আবার চেষ্টা করুন।');
+  }
+  if (code === 'auth/account-exists-with-different-credential') {
+    return new Error('এই ইমেইল দিয়ে অন্য একটি লগইন পদ্ধতি (Google অথবা পাসওয়ার্ড) যুক্ত আছে।');
   }
   if (code === 'auth/too-many-requests') {
     return new Error('অনেকবার চেষ্টা করা হয়েছে। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।');
@@ -277,61 +289,117 @@ export async function updateAccessSettings(
   }
 }
 
+const inflightProfileSync = new Map<string, Promise<void>>();
+
 export async function ensureUserProfile(user: User): Promise<void> {
   if (!user.emailVerified) return;
 
   const uid = user.uid;
-  const userPath = `users/${uid}`;
-  const userRef = doc(db, 'users', uid);
+  const existingPromise = inflightProfileSync.get(uid);
+  if (existingPromise) {
+    return existingPromise;
+  }
 
-  const displayName = clampStr(user.displayName || user.email?.split('@')[0] || 'ব্যবহারকারী', 120);
-  const email = clampStr(user.email || '', 160);
-  const photoURL = clampStr(user.photoURL || '', 500);
+  const run = (async () => {
+    const userPath = `users/${uid}`;
+    const userRef = doc(db, 'users', uid);
 
-  try {
-    const snap = await getDoc(userRef);
-    if (snap.exists()) {
-      await updateDoc(userRef, {
-        displayName,
-        email,
-        photoURL,
-        isOnline: true,
-        lastSeenAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      const isBootstrapAdmin = email === ADMIN_EMAIL;
-      let autoApprove = true;
-      if (!isBootstrapAdmin) {
-        try {
-          const settings = await fetchAccessSettings();
-          autoApprove = settings.autoApproveNewUsers;
-        } catch {
-          autoApprove = true;
+    const displayName = clampStr(user.displayName || user.email?.split('@')[0] || 'ব্যবহারকারী', 120);
+    const email = clampStr(user.email || '', 160);
+    const photoURL = clampStr(user.photoURL || '', 500);
+
+    try {
+      const snap = await getDoc(userRef);
+      if (snap.exists()) {
+        const data = snap.data() || {};
+        const hasFullSchema =
+          'role' in data &&
+          'canGenerate' in data &&
+          'canUploadFile' in data &&
+          'isBlocked' in data &&
+          'isOnline' in data &&
+          'lastSeenAt' in data;
+
+        if (hasFullSchema) {
+          await updateDoc(userRef, {
+            displayName,
+            email,
+            photoURL,
+            isOnline: true,
+            lastSeenAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          const isBootstrapAdmin = email === ADMIN_EMAIL;
+          let autoApprove = true;
+          if (!isBootstrapAdmin) {
+            try {
+              const settings = await fetchAccessSettings();
+              autoApprove = settings.autoApproveNewUsers;
+            } catch {
+              autoApprove = true;
+            }
+          }
+
+          await setDoc(userRef, {
+            uid,
+            displayName,
+            email,
+            photoURL,
+            role: isBootstrapAdmin ? 'admin' : 'user',
+            canGenerate: isBootstrapAdmin ? true : autoApprove,
+            canUploadFile: isBootstrapAdmin ? true : autoApprove,
+            isBlocked: false,
+            isOnline: true,
+            lastSeenAt: serverTimestamp(),
+            createdAt: data.createdAt || serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
         }
-      }
+      } else {
+        const isBootstrapAdmin = email === ADMIN_EMAIL;
+        let autoApprove = true;
+        if (!isBootstrapAdmin) {
+          try {
+            const settings = await fetchAccessSettings();
+            autoApprove = settings.autoApproveNewUsers;
+          } catch {
+            autoApprove = true;
+          }
+        }
 
-      await setDoc(userRef, {
-        uid,
-        displayName,
-        email,
-        photoURL,
-        role: isBootstrapAdmin ? 'admin' : 'user',
-        canGenerate: isBootstrapAdmin ? true : autoApprove,
-        canUploadFile: isBootstrapAdmin ? true : autoApprove,
-        isBlocked: false,
-        isOnline: true,
-        lastSeenAt: serverTimestamp(),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+        await setDoc(userRef, {
+          uid,
+          displayName,
+          email,
+          photoURL,
+          role: isBootstrapAdmin ? 'admin' : 'user',
+          canGenerate: isBootstrapAdmin ? true : autoApprove,
+          canUploadFile: isBootstrapAdmin ? true : autoApprove,
+          isBlocked: false,
+          isOnline: true,
+          lastSeenAt: serverTimestamp(),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, userPath);
     }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, userPath);
+  })();
+
+  inflightProfileSync.set(uid, run);
+  try {
+    await run;
+  } finally {
+    inflightProfileSync.delete(uid);
   }
 }
 
 export async function setUserOnlineStatus(uid: string, isOnline: boolean): Promise<void> {
+  if (!auth.currentUser || auth.currentUser.uid !== uid || !auth.currentUser.emailVerified) {
+    return;
+  }
   const userPath = `users/${uid}`;
   try {
     await updateDoc(doc(db, 'users', uid), {
@@ -339,7 +407,11 @@ export async function setUserOnlineStatus(uid: string, isOnline: boolean): Promi
       lastSeenAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
-  } catch (error) {
+  } catch (error: unknown) {
+    const code = (error as { code?: string })?.code || '';
+    if (code === 'not-found') {
+      return;
+    }
     handleFirestoreError(error, OperationType.UPDATE, userPath);
   }
 }
@@ -408,11 +480,40 @@ export async function updateUserPermissions(
   patch: Partial<Pick<UserProfileRecord, 'canGenerate' | 'canUploadFile' | 'isBlocked'>>
 ): Promise<void> {
   const userPath = `users/${uid}`;
+  const userRef = doc(db, 'users', uid);
   try {
-    await updateDoc(doc(db, 'users', uid), {
-      ...patch,
-      updatedAt: serverTimestamp(),
-    });
+    const snap = await getDoc(userRef);
+    const data = snap.exists() ? snap.data() || {} : {};
+    const hasFullSchema =
+      'role' in data &&
+      'canGenerate' in data &&
+      'canUploadFile' in data &&
+      'isBlocked' in data &&
+      'isOnline' in data &&
+      'lastSeenAt' in data;
+
+    if (hasFullSchema) {
+      await updateDoc(userRef, {
+        ...patch,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const email = clampStr(data.email || '', 160);
+      await setDoc(userRef, {
+        uid,
+        displayName: clampStr(data.displayName || email.split('@')[0] || 'ব্যবহারকারী', 120),
+        email,
+        photoURL: clampStr(data.photoURL || '', 500),
+        role: email === ADMIN_EMAIL ? 'admin' : 'user',
+        canGenerate: patch.canGenerate ?? Boolean(data.canGenerate),
+        canUploadFile: patch.canUploadFile ?? Boolean(data.canUploadFile),
+        isBlocked: patch.isBlocked ?? Boolean(data.isBlocked),
+        isOnline: Boolean(data.isOnline),
+        lastSeenAt: data.lastSeenAt || serverTimestamp(),
+        createdAt: data.createdAt || serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, userPath);
   }

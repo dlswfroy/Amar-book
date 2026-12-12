@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Download, FileDown, CheckCircle2, FileText, Loader2 } from 'lucide-react';
+import { Download, FileDown, CheckCircle2, FilePlus2, FileText, Loader2 } from 'lucide-react';
 import type { GeneratedQuestionPaper, QuestionViewMode } from '../types/question';
 import { toBnDigits } from '../utils/bengali';
 import { downloadQuestionPaperDocx } from '../utils/exportDocx';
@@ -13,6 +13,7 @@ interface PaperPreviewProps {
   viewMode: QuestionViewMode;
   onChangeViewMode: (mode: QuestionViewMode) => void;
   isGenerating: boolean;
+  onResetPaper?: () => void;
 }
 
 export const PaperPreview: React.FC<PaperPreviewProps> = ({
@@ -20,6 +21,7 @@ export const PaperPreview: React.FC<PaperPreviewProps> = ({
   viewMode,
   onChangeViewMode,
   isGenerating,
+  onResetPaper,
 }) => {
   const [exportingWord, setExportingWord] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
@@ -70,7 +72,18 @@ export const PaperPreview: React.FC<PaperPreviewProps> = ({
           ))}
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {onResetPaper && (
+            <button
+              type="button"
+              onClick={onResetPaper}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <FilePlus2 className="w-3.5 h-3.5 text-slate-600" aria-hidden="true" />
+              <span>নতুন ফ্রেস পাতা</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={handleDownloadPdf}

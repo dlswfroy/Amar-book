@@ -1,50 +1,44 @@
 import { useEffect, useState } from 'react';
-import { Cloud, FileDown, Loader2, LogIn, LogOut, ShieldCheck, X } from 'lucide-react';
+import {
+  Ban,
+  BookOpenCheck,
+  Cloud,
+  FileDown,
+  FolderOpen,
+  Loader2,
+  LogOut,
+  ShieldCheck,
+  Sparkles,
+  X,
+} from 'lucide-react';
 import { AdminDashboardView } from './components/AdminDashboardView';
-import { AuthModal, EmailVerificationBanner } from './components/AuthModal';
 import { FileSolverForm } from './components/FileSolverForm';
 import { GeneratorForm, type FormAccessRestriction } from './components/GeneratorForm';
+import { LoginPage } from './components/LoginPage';
 import { PaperPreview } from './components/PaperPreview';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { SavedPapersView } from './components/SavedPapersView';
 import { useAuth } from './contexts/AuthContext';
-import { SAMPLE_QUESTION_PAPER } from './data/samplePaper';
 import { deleteUserPaper, fetchUserPapers, saveUserPaper } from './firebase';
-import { downloadQuestionPaperPdf } from './utils/exportPdf';
 import type {
   GeneratePaperRequest,
   GeneratedQuestionPaper,
   QuestionViewMode,
   SolveFileRequest,
 } from './types/question';
-
-const STORAGE_KEY = 'prashnapatra_studio_saved_v1';
+import { toBnDigits } from './utils/bengali';
+import { downloadQuestionPaperPdf } from './utils/exportPdf';
 
 type ActiveTab = 'studio' | 'handnotes' | 'saved' | 'admin';
-
-function readLocalPapers(): GeneratedQuestionPaper[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed;
-      }
-    }
-  } catch {
-    // Ignore storage errors
-  }
-  return [SAMPLE_QUESTION_PAPER];
-}
 
 export default function App() {
   const {
     user,
     isEmailVerified,
     userProfile,
+    profileReady,
     isAdmin,
     authReady,
-    isSigningIn,
     authError,
     logout,
     clearAuthMessages,
@@ -53,60 +47,42 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('studio');
   const [deckMode, setDeckMode] = useState<'generate' | 'upload'>('generate');
   const [viewMode, setViewMode] = useState<QuestionViewMode>('combined');
-  const [savedPapers, setSavedPapers] = useState<GeneratedQuestionPaper[]>(readLocalPapers);
-  const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(false);
+  const [savedPapers, setSavedPapers] = useState<GeneratedQuestionPaper[]>([]);
+  const [activePaper, setActivePaper] = useState<GeneratedQuestionPaper | null>(null);
 
-  const [activePaper, setActivePaper] = useState<GeneratedQuestionPaper>(
-    () => readLocalPapers()[0] || SAMPLE_QUESTION_PAPER
-  );
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [isExportingPdf, setIsExportingPdf] = useState<boolean>(false);
   const [isSyncingCloud, setIsSyncingCloud] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  // If user logs out while on admin tab, return cleanly to studio
+  // If user logs out or switches away from admin privileges, return cleanly to studio
   useEffect(() => {
     if (activeTab === 'admin' && !isAdmin) {
       setActiveTab('studio');
     }
   }, [activeTab, isAdmin]);
 
-  // Local fallback persistence when signed out
-  useEffect(() => {
-    if (!user || !isEmailVerified) {
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(savedPapers.slice(0, 15)));
-      } catch {
-        // Ignore quota errors
-      }
-    }
-  }, [savedPapers, user, isEmailVerified]);
-
-  // Load user-scoped papers from Firestore strictly when authenticated and email-verified
+  // Isolate each user's workspace: reset state on logout and load only this user's saved papers
   useEffect(() => {
     if (!authReady) return;
     if (!user || !isEmailVerified) {
-      const local = readLocalPapers();
-      setSavedPapers(local);
-      setActivePaper((prev) =>
-        local.some((p) => p.id === prev.id) ? prev : local[0] || SAMPLE_QUESTION_PAPER
-      );
+      setSavedPapers([]);
+      setActivePaper(null);
+      setActiveTab('studio');
+      setErrorMessage(null);
       return;
     }
 
     let cancelled = false;
+    setSavedPapers([]);
+    setActivePaper(null);
+    setErrorMessage(null);
     setIsSyncingCloud(true);
+
     fetchUserPapers(user.uid)
       .then((cloudPapers) => {
         if (cancelled) return;
-        const nextList = cloudPapers.length > 0 ? cloudPapers : [SAMPLE_QUESTION_PAPER];
-        setSavedPapers(nextList);
-        setActivePaper((prev) => {
-          if (cloudPapers.length > 0 && prev.id === SAMPLE_QUESTION_PAPER.id) {
-            return cloudPapers[0];
-          }
-          return nextList.some((p) => p.id === prev.id) ? prev : nextList[0];
-        });
+        setSavedPapers(cloudPapers);
       })
       .catch((err) => {
         console.error('Cloud load error:', err);
@@ -118,36 +94,65 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [authReady, user, isEmailVerified]);
+  }, [authReady, user?.uid, isEmailVerified]);
 
-  const openAuthModal = () => {
-    clearAuthMessages();
-    setIsAuthModalOpen(true);
-  };
+  // 1. Initial auth hydration loader
+  if (!authReady) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+        <div className="flex flex-col items-center gap-3 text-slate-600">
+          <Loader2 className="w-7 h-7 animate-spin text-emerald-600" aria-hidden="true" />
+          <p className="text-sm font-medium">প্রশ্নপত্র স্টুডিও চালু হচ্ছে...</p>
+        </div>
+      </div>
+    );
+  }
+
+  // 2. Strict Login / Email Verification Gate Page (hide main site completely until verified login)
+  if (!user || !isEmailVerified) {
+    return <LoginPage />;
+  }
+
+  // 3. Blocked Account Gate
+  if (profileReady && userProfile?.isBlocked) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+        <div className="max-w-md w-full rounded-2xl border border-red-200 bg-white p-6 shadow-xs text-center space-y-4">
+          <div className="w-12 h-12 rounded-xl bg-red-50 text-red-600 flex items-center justify-center mx-auto">
+            <Ban className="w-6 h-6" aria-hidden="true" />
+          </div>
+          <div className="space-y-1.5">
+            <h1 className="text-lg font-bold text-slate-900">অ্যাকাউন্ট সাময়িকভাবে স্থগিত</h1>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              অ্যাডমিন আপনার অ্যাকাউন্টটির ({user.email}) অ্যাক্সেস সাময়িকভাবে বন্ধ করেছেন।
+              বিস্তারিত জানতে অ্যাডমিনের সাথে যোগাযোগ করুন।
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void logout()}
+            className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-slate-900 hover:bg-slate-800 px-4 py-2.5 text-sm font-semibold text-white transition-colors cursor-pointer"
+          >
+            <LogOut className="w-4 h-4" aria-hidden="true" />
+            <span>লগআউট করুন</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   const getActionRestriction = (action: 'generate' | 'upload'): FormAccessRestriction | null => {
-    if (!authReady) return null;
-    if (!user) {
-      return {
-        reason:
-          action === 'generate'
-            ? 'নতুন প্রশ্ন তৈরি করতে অনুগ্রহ করে লগইন করুন।'
-            : 'ফাইল আপলোড ও সমাধান করতে অনুগ্রহ করে লগইন করুন।',
-        actionLabel: 'লগইন করুন',
-        onAction: openAuthModal,
-      };
-    }
-    if (!isEmailVerified) {
-      return {
-        reason: 'আপনার ইমেইল যাচাই (Verification) সম্পন্ন না হওয়া পর্যন্ত এই সুবিধাটি বন্ধ আছে।',
-        actionLabel: 'যাচাই করুন',
-        onAction: openAuthModal,
-      };
-    }
     if (isAdmin) return null;
-    if (!userProfile) {
+    if (!profileReady) {
       return {
         reason: 'আপনার অ্যাকাউন্টের অনুমতি যাচাই করা হচ্ছে...',
+      };
+    }
+    if (!userProfile) {
+      return {
+        reason: 'অ্যাকাউন্টের অনুমতি পাওয়া যায়নি। পেজ রিলোড করে আবার চেষ্টা করুন।',
+        actionLabel: 'রিলোড করুন',
+        onAction: () => window.location.reload(),
       };
     }
     if (userProfile.isBlocked) {
@@ -221,22 +226,16 @@ export default function App() {
     setActivePaper(paper);
     setSavedPapers((prev) => [paper, ...prev.filter((p) => p.id !== paper.id)]);
 
-    if (user && isEmailVerified) {
-      try {
-        await saveUserPaper(user, paper);
-      } catch (err) {
-        console.error('Failed to save paper to Firestore:', err);
-      }
+    try {
+      await saveUserPaper(user, paper);
+    } catch (err) {
+      console.error('Failed to save paper to Firestore:', err);
     }
   };
 
   const handleGenerate = async (req: GeneratePaperRequest) => {
     if (generateRestriction) {
-      if (!user || !isEmailVerified) {
-        openAuthModal();
-      } else {
-        setErrorMessage(generateRestriction.reason);
-      }
+      setErrorMessage(generateRestriction.reason);
       return;
     }
 
@@ -262,11 +261,7 @@ export default function App() {
 
   const handleSolveFiles = async (req: SolveFileRequest) => {
     if (uploadRestriction) {
-      if (!user || !isEmailVerified) {
-        openAuthModal();
-      } else {
-        setErrorMessage(uploadRestriction.reason);
-      }
+      setErrorMessage(uploadRestriction.reason);
       return;
     }
 
@@ -303,18 +298,18 @@ export default function App() {
   const handleDeletePaper = (id: string) => {
     setSavedPapers((prev) => {
       const next = prev.filter((p) => p.id !== id);
-      if (activePaper.id === id) {
-        setActivePaper(next[0] || SAMPLE_QUESTION_PAPER);
+      if (activePaper?.id === id) {
+        setActivePaper(null);
       }
       return next;
     });
 
-    if (user && isEmailVerified && id !== SAMPLE_QUESTION_PAPER.id) {
-      void deleteUserPaper(user.uid, id).catch((err) => {
-        console.error('Failed to delete paper from Firestore:', err);
-      });
-    }
+    void deleteUserPaper(user.uid, id).catch((err) => {
+      console.error('Failed to delete paper from Firestore:', err);
+    });
   };
+
+  const userFirstName = user.displayName?.split(' ')[0] || user.email?.split('@')[0] || 'ব্যবহারকারী';
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
@@ -364,7 +359,7 @@ export default function App() {
                   : 'border-transparent hover:text-slate-900'
               }`}
             >
-              সংরক্ষিত সেট
+              সংরক্ষিত সেট ({toBnDigits(savedPapers.length)})
             </button>
             {isAdmin && (
               <button
@@ -385,86 +380,61 @@ export default function App() {
           <div className="order-2 md:order-3 flex items-center gap-1.5 sm:gap-2 shrink-0">
             <PWAInstallButton />
 
-            {authReady && (
-              user ? (
-                <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1">
-                  {user.photoURL ? (
-                    <img
-                      src={user.photoURL}
-                      alt={user.displayName || 'User'}
-                      className="w-5 h-5 rounded-full object-cover shrink-0"
-                    />
-                  ) : (
-                    <span className="w-5 h-5 rounded-full bg-emerald-600 text-white text-[10px] font-bold flex items-center justify-center shrink-0">
-                      {(user.displayName || user.email || 'U').slice(0, 1).toUpperCase()}
-                    </span>
-                  )}
-                  {!isEmailVerified ? (
-                    <button
-                      type="button"
-                      onClick={openAuthModal}
-                      className="text-[11px] font-semibold text-amber-700 hover:underline whitespace-nowrap cursor-pointer"
-                    >
-                      যাচাই বাকি
-                    </button>
-                  ) : (
-                    <span className="hidden sm:inline text-xs font-medium text-slate-700 max-w-[90px] truncate">
-                      {user.displayName?.split(' ')[0] || 'অ্যাকাউন্ট'}
-                    </span>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => void logout()}
-                    className="p-1 text-slate-500 hover:text-red-600 rounded transition-colors cursor-pointer"
-                    title="লগআউট করুন"
-                    aria-label="লগআউট করুন"
-                  >
-                    <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
-                  </button>
-                </div>
+            <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1">
+              {user.photoURL ? (
+                <img
+                  src={user.photoURL}
+                  alt={user.displayName || 'User'}
+                  className="w-5 h-5 rounded-full object-cover shrink-0"
+                />
               ) : (
-                <button
-                  type="button"
-                  disabled={isSigningIn}
-                  onClick={openAuthModal}
-                  className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 text-xs font-semibold text-slate-800 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  {isSigningIn ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                  ) : (
-                    <LogIn className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
-                  )}
-                  <span>লগইন</span>
-                </button>
-              )
-            )}
-
-            <button
-              type="button"
-              disabled={isExportingPdf}
-              onClick={async () => {
-                try {
-                  setIsExportingPdf(true);
-                  await downloadQuestionPaperPdf(activePaper, viewMode);
-                } finally {
-                  setIsExportingPdf(false);
-                }
-              }}
-              className="inline-flex items-center gap-1.5 px-2.5 sm:px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              {isExportingPdf ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-              ) : (
-                <FileDown className="w-3.5 h-3.5" aria-hidden="true" />
+                <span className="w-5 h-5 rounded-full bg-emerald-600 text-white text-[10px] font-bold flex items-center justify-center shrink-0">
+                  {userFirstName.slice(0, 1).toUpperCase()}
+                </span>
               )}
-              <span className="hidden sm:inline">PDF ডাউনলোড</span>
-              <span className="sm:hidden">PDF</span>
-            </button>
+              <span className="hidden sm:inline text-xs font-medium text-slate-700 max-w-[95px] truncate">
+                {userFirstName}
+              </span>
+              <button
+                type="button"
+                onClick={() => void logout()}
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] font-medium text-slate-600 hover:text-red-600 rounded transition-colors cursor-pointer"
+                title="লগআউট করুন"
+                aria-label="লগআউট করুন"
+              >
+                <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+                <span className="hidden md:inline">লগআউট</span>
+              </button>
+            </div>
+
+            {activePaper && (
+              <button
+                type="button"
+                disabled={isExportingPdf}
+                onClick={async () => {
+                  try {
+                    setIsExportingPdf(true);
+                    await downloadQuestionPaperPdf(activePaper, viewMode);
+                  } finally {
+                    setIsExportingPdf(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {isExportingPdf ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <FileDown className="w-3.5 h-3.5" aria-hidden="true" />
+                )}
+                <span className="hidden sm:inline">PDF ডাউনলোড</span>
+                <span className="sm:hidden">PDF</span>
+              </button>
+            )}
           </div>
         </div>
       </header>
 
-      {authError && !isAuthModalOpen && (
+      {authError && (
         <div className="no-print max-w-[1400px] w-full mx-auto px-4 sm:px-6 pt-3">
           <div
             role="alert"
@@ -490,7 +460,7 @@ export default function App() {
         ) : activeTab === 'saved' ? (
           <SavedPapersView
             papers={savedPapers}
-            activePaperId={activePaper.id}
+            activePaperId={activePaper?.id || ''}
             onSelectPaper={(paper) => {
               setActivePaper(paper);
               setActiveTab('studio');
@@ -501,42 +471,16 @@ export default function App() {
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             {/* Left Control Deck */}
             <aside className="no-print lg:col-span-4 xl:col-span-4 lg:sticky lg:top-20 space-y-3">
-              {authReady && (
-                user ? (
-                  !isEmailVerified ? (
-                    <EmailVerificationBanner
-                      email={user.email || ''}
-                      onOpenModal={openAuthModal}
-                    />
-                  ) : (
-                    <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2 text-xs text-emerald-900">
-                      <span className="flex items-center gap-1.5 font-medium truncate">
-                        <Cloud className="w-3.5 h-3.5 text-emerald-700 shrink-0" aria-hidden="true" />
-                        <span className="truncate">
-                          {isSyncingCloud
-                            ? 'ক্লাউড থেকে সিঙ্ক হচ্ছে...'
-                            : `${user.displayName || user.email} — ক্লাউডে সংরক্ষিত হচ্ছে`}
-                        </span>
-                      </span>
-                    </div>
-                  )
-                ) : (
-                  <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs text-slate-700 shadow-xs">
-                    <span className="leading-snug">
-                      প্রশ্ন তৈরি ও ক্লাউডে সংরক্ষণ করতে লগইন করুন
-                    </span>
-                    <button
-                      type="button"
-                      disabled={isSigningIn}
-                      onClick={openAuthModal}
-                      className="inline-flex items-center gap-1 rounded-md bg-emerald-600 hover:bg-emerald-700 px-2.5 py-1.5 text-[11px] font-semibold text-white whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      <LogIn className="w-3 h-3" aria-hidden="true" />
-                      <span>লগইন করুন</span>
-                    </button>
-                  </div>
-                )
-              )}
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2 text-xs text-emerald-900">
+                <span className="flex items-center gap-1.5 font-medium truncate">
+                  <Cloud className="w-3.5 h-3.5 text-emerald-700 shrink-0" aria-hidden="true" />
+                  <span className="truncate">
+                    {isSyncingCloud
+                      ? 'আপনার সংরক্ষিত ডেটা লোড হচ্ছে...'
+                      : `${userFirstName}-এর ব্যক্তিগত ওয়ার্কস্পেস`}
+                  </span>
+                </span>
+              </div>
 
               <div className="grid grid-cols-2 gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1">
                 <button
@@ -588,18 +532,69 @@ export default function App() {
 
             {/* Right Interactive Document Stage */}
             <section className="lg:col-span-8 xl:col-span-8 min-w-0">
-              <PaperPreview
-                paper={activePaper}
-                viewMode={viewMode}
-                onChangeViewMode={setViewMode}
-                isGenerating={isLoading}
-              />
+              {isLoading && !activePaper ? (
+                <div className="rounded-xl border border-slate-200 bg-white p-12 text-center shadow-xs space-y-3">
+                  <Loader2 className="w-8 h-8 animate-spin text-emerald-600 mx-auto" aria-hidden="true" />
+                  <h2 className="text-base font-bold text-slate-900">
+                    {deckMode === 'upload'
+                      ? 'আপলোডকৃত ফাইল বিশ্লেষণ ও হ্যান্ড নোট তৈরি হচ্ছে...'
+                      : 'আপনার প্রশ্নপত্র ও হ্যান্ড নোট তৈরি হচ্ছে...'}
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    দয়া করে কয়েক সেকেন্ড অপেক্ষা করুন।
+                  </p>
+                </div>
+              ) : activePaper ? (
+                <PaperPreview
+                  paper={activePaper}
+                  viewMode={viewMode}
+                  onChangeViewMode={setViewMode}
+                  isGenerating={isLoading}
+                  onResetPaper={() => setActivePaper(null)}
+                />
+              ) : (
+                <div className="rounded-xl border-2 border-dashed border-slate-300 bg-white p-8 sm:p-14 text-center space-y-4">
+                  <div className="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center mx-auto">
+                    <BookOpenCheck className="w-6 h-6" aria-hidden="true" />
+                  </div>
+                  <div className="max-w-md mx-auto space-y-2">
+                    <h2 className="text-lg font-bold text-slate-900">
+                      স্বাগতম, {userFirstName} — আপনার ফ্রেস পাতা প্রস্তুত
+                    </h2>
+                    <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                      নতুন প্রশ্ন ও হ্যান্ড নোট তৈরি করতে অথবা PDF/ছবি আপলোড করে সমাধান পেতে বাম পাশের ফর্ম ব্যবহার করুন। আপনার তৈরি প্রতিটি সেট শুধু আপনার নিজের অ্যাকাউন্টেই সংরক্ষিত থাকবে।
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
+                    {deckMode === 'upload' && (
+                      <button
+                        type="button"
+                        onClick={() => setDeckMode('generate')}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-800 cursor-pointer"
+                      >
+                        <Sparkles className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
+                        <span>নতুন প্রশ্ন তৈরি ফর্ম দেখুন</span>
+                      </button>
+                    )}
+                    {savedPapers.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => handleTabSwitch('saved')}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-4 py-2 text-xs font-semibold text-white cursor-pointer"
+                      >
+                        <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>আমার সংরক্ষিত সেট দেখুন ({toBnDigits(savedPapers.length)}টি)</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
             </section>
           </div>
         )}
       </main>
 
-      <AuthModal isOpen={isAuthModalOpen} onClose={() => setIsAuthModalOpen(false)} />
       <OfflineIndicator />
     </div>
   );
