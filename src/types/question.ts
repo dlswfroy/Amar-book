@@ -1,0 +1,148 @@
+export type DifficultyLevel = 'সহজ' | 'মধ্যমান' | 'কঠিন';
+
+export type QuestionViewMode = 'paper' | 'handnote' | 'combined';
+
+export type EnglishFocusMode = 'both' | 'grammar' | 'vocabulary' | 'comprehension';
+
+export interface HandNoteAnswer {
+  coreIdea: string;
+  explanation: string;
+  bulletPoints: string[];
+  memoryTip?: string;
+}
+
+export interface CreativeSubQuestion {
+  label: 'ক' | 'খ' | 'গ' | 'ঘ';
+  cognitiveLevel: 'জ্ঞানমূলক' | 'অনুধাবনমূলক' | 'প্রয়োগমূলক' | 'উচ্চতর দক্ষতা';
+  marks: number;
+  question: string;
+  handNote: HandNoteAnswer;
+}
+
+export interface CreativeQuestion {
+  id: string;
+  number: number;
+  difficulty: DifficultyLevel;
+  topicTag: string;
+  stem: string;
+  diagramCaption?: string;
+  svgDiagram?: string;
+  subQuestions: CreativeSubQuestion[];
+}
+
+export interface ShortQuestion {
+  id: string;
+  number: number;
+  difficulty: DifficultyLevel;
+  topicTag: string;
+  marks: number;
+  question: string;
+  diagramCaption?: string;
+  svgDiagram?: string;
+  handNote: HandNoteAnswer;
+}
+
+export interface McqQuestion {
+  id: string;
+  number: number;
+  difficulty: DifficultyLevel;
+  topicTag: string;
+  question: string;
+  diagramCaption?: string;
+  svgDiagram?: string;
+  options: {
+    label: 'ক' | 'খ' | 'গ' | 'ঘ';
+    text: string;
+  }[];
+  correctLabel: 'ক' | 'খ' | 'গ' | 'ঘ';
+  handNote: HandNoteAnswer;
+}
+
+export interface EnglishSpecializedItem {
+  id: string;
+  number: number;
+  category: 'Grammar' | 'Vocabulary';
+  subType: string;
+  difficulty: DifficultyLevel;
+  marks: number;
+  instruction: string;
+  promptText: string;
+  options?: string[];
+  correctAnswer: string;
+  handNote: HandNoteAnswer;
+}
+
+export interface DifficultySummary {
+  easyCount: number;
+  mediumCount: number;
+  hardCount: number;
+  easyPercent: number;
+  mediumPercent: number;
+  hardPercent: number;
+  diagramCount: number;
+  totalQuestions: number;
+  diagramPercent: number;
+}
+
+export interface GeneratedQuestionPaper {
+  id: string;
+  createdAt: string;
+  institutionName: string;
+  examTitle: string;
+  classLevel: string;
+  subject: string;
+  chapter: string;
+  setCode: string;
+  duration: string;
+  totalMarks: number;
+  curriculumNote: string;
+  isScience: boolean;
+  isMath: boolean;
+  isEnglish: boolean;
+  summary: DifficultySummary;
+  cqQuestions: CreativeQuestion[];
+  shortQuestions: ShortQuestion[];
+  mcqQuestions: McqQuestion[];
+  englishItems: EnglishSpecializedItem[];
+}
+
+export interface GeneratePaperRequest {
+  institutionName: string;
+  examTitle: string;
+  classLevel: string;
+  subject: string;
+  chapter: string;
+  setCode: string;
+  duration: string;
+  cqCount: number;
+  shortCount: number;
+  mcqCount: number;
+  englishItemCount: number;
+  englishFocus: EnglishFocusMode;
+  englishTopics: string[];
+  enableDiagrams: boolean;
+  enableEquations: boolean;
+  customInstructions: string;
+}
+
+export interface UploadedFilePayload {
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  dataBase64: string;
+  previewUrl?: string;
+}
+
+export interface SolveFileRequest {
+  files: Array<{
+    name: string;
+    mimeType: string;
+    dataBase64: string;
+  }>;
+  classLevel: string;
+  subject: string;
+  chapter: string;
+  institutionName: string;
+  customInstructions: string;
+}
+
