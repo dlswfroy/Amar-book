@@ -87,6 +87,33 @@
       },
       "required": ["autoApproveNewUsers", "updatedBy", "updatedAt"]
     },
+    "ApprovedEmail": {
+      "title": "ApprovedEmail",
+      "description": "Email address pre-approved by admin with specific feature permissions.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "canGenerate": {
+          "type": "boolean"
+        },
+        "canUploadFile": {
+          "type": "boolean"
+        },
+        "approvedBy": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "canGenerate", "canUploadFile", "approvedBy", "updatedAt"]
+    },
     "QuestionPaper": {
       "title": "QuestionPaper",
       "description": "Generated or file-solved NCTB question paper and hand-note answer set owned by a user.",
@@ -212,6 +239,10 @@
     "/appSettings/{settingId}": {
       "schema": { "$ref": "#/entities/AppAccessSettings" },
       "description": "Admin-managed global access policy document (/appSettings/access)."
+    },
+    "/approvedEmails/{emailId}": {
+      "schema": { "$ref": "#/entities/ApprovedEmail" },
+      "description": "Admin-approved email allowlist granting permissions upon user signup/login."
     }
   }
 }

@@ -82,6 +82,14 @@ export interface AppAccessSettings {
   autoApproveNewUsers: boolean;
 }
 
+export interface ApprovedEmailRecord {
+  email: string;
+  canGenerate: boolean;
+  canUploadFile: boolean;
+  approvedBy: string;
+  updatedMs: number;
+}
+
 export function handleFirestoreError(
   error: unknown,
   operationType: OperationType,
@@ -291,6 +299,40 @@ export async function updateAccessSettings(
 
 const inflightProfileSync = new Map<string, Promise<void>>();
 
+async function resolveInitialUserPermissions(
+  email: string
+): Promise<{ canGenerate: boolean; canUploadFile: boolean }> {
+  const normalized = email.trim().toLowerCase();
+  if (normalized === ADMIN_EMAIL) {
+    return { canGenerate: true, canUploadFile: true };
+  }
+
+  let autoApprove = true;
+  try {
+    const settings = await fetchAccessSettings();
+    autoApprove = settings.autoApproveNewUsers;
+  } catch {
+    autoApprove = true;
+  }
+
+  if (normalized) {
+    try {
+      const preSnap = await getDoc(doc(db, 'approvedEmails', normalized));
+      if (preSnap.exists()) {
+        const preData = preSnap.data() || {};
+        return {
+          canGenerate: Boolean(preData.canGenerate),
+          canUploadFile: Boolean(preData.canUploadFile),
+        };
+      }
+    } catch {
+      // Ignore if not pre-approved
+    }
+  }
+
+  return { canGenerate: autoApprove, canUploadFile: autoApprove };
+}
+
 export async function ensureUserProfile(user: User): Promise<void> {
   if (!user.emailVerified) return;
 
@@ -330,16 +372,8 @@ export async function ensureUserProfile(user: User): Promise<void> {
             updatedAt: serverTimestamp(),
           });
         } else {
-          const isBootstrapAdmin = email === ADMIN_EMAIL;
-          let autoApprove = true;
-          if (!isBootstrapAdmin) {
-            try {
-              const settings = await fetchAccessSettings();
-              autoApprove = settings.autoApproveNewUsers;
-            } catch {
-              autoApprove = true;
-            }
-          }
+          const isBootstrapAdmin = email.toLowerCase() === ADMIN_EMAIL;
+          const initialPerms = await resolveInitialUserPermissions(email);
 
           await setDoc(userRef, {
             uid,
@@ -347,8 +381,8 @@ export async function ensureUserProfile(user: User): Promise<void> {
             email,
             photoURL,
             role: isBootstrapAdmin ? 'admin' : 'user',
-            canGenerate: isBootstrapAdmin ? true : autoApprove,
-            canUploadFile: isBootstrapAdmin ? true : autoApprove,
+            canGenerate: initialPerms.canGenerate,
+            canUploadFile: initialPerms.canUploadFile,
             isBlocked: false,
             isOnline: true,
             lastSeenAt: serverTimestamp(),
@@ -357,16 +391,8 @@ export async function ensureUserProfile(user: User): Promise<void> {
           });
         }
       } else {
-        const isBootstrapAdmin = email === ADMIN_EMAIL;
-        let autoApprove = true;
-        if (!isBootstrapAdmin) {
-          try {
-            const settings = await fetchAccessSettings();
-            autoApprove = settings.autoApproveNewUsers;
-          } catch {
-            autoApprove = true;
-          }
-        }
+        const isBootstrapAdmin = email.toLowerCase() === ADMIN_EMAIL;
+        const initialPerms = await resolveInitialUserPermissions(email);
 
         await setDoc(userRef, {
           uid,
@@ -374,8 +400,8 @@ export async function ensureUserProfile(user: User): Promise<void> {
           email,
           photoURL,
           role: isBootstrapAdmin ? 'admin' : 'user',
-          canGenerate: isBootstrapAdmin ? true : autoApprove,
-          canUploadFile: isBootstrapAdmin ? true : autoApprove,
+          canGenerate: initialPerms.canGenerate,
+          canUploadFile: initialPerms.canUploadFile,
           isBlocked: false,
           isOnline: true,
           lastSeenAt: serverTimestamp(),
@@ -473,6 +499,74 @@ export function subscribeAllUsers(onUsers: (users: UserProfileRecord[]) => void)
       handleFirestoreError(error, OperationType.LIST, usersPath);
     }
   );
+}
+
+export function subscribeApprovedEmails(
+  onList: (emails: ApprovedEmailRecord[]) => void
+): () => void {
+  const path = 'approvedEmails';
+  const q = query(collection(db, 'approvedEmails'), limit(100));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: ApprovedEmailRecord[] = snapshot.docs.map((d) => {
+        const data = d.data() || {};
+        const updatedRaw = data.updatedAt;
+        const updatedMs =
+          updatedRaw instanceof Timestamp
+            ? updatedRaw.toMillis()
+            : typeof updatedRaw?.toMillis === 'function'
+              ? updatedRaw.toMillis()
+              : 0;
+        return {
+          email: String(data.email || d.id),
+          canGenerate: Boolean(data.canGenerate),
+          canUploadFile: Boolean(data.canUploadFile),
+          approvedBy: String(data.approvedBy || ''),
+          updatedMs,
+        };
+      });
+      list.sort((a, b) => b.updatedMs - a.updatedMs);
+      onList(list);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export async function approveUserByEmail(
+  adminEmail: string,
+  targetEmail: string,
+  options: { canGenerate: boolean; canUploadFile: boolean }
+): Promise<void> {
+  const normalized = targetEmail.trim().toLowerCase();
+  if (!/^[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}$/.test(normalized)) {
+    throw new Error('সঠিক ইমেইল ঠিকানা লিখুন।');
+  }
+
+  const path = `approvedEmails/${normalized}`;
+  try {
+    await setDoc(doc(db, 'approvedEmails', normalized), {
+      email: normalized,
+      canGenerate: options.canGenerate,
+      canUploadFile: options.canUploadFile,
+      approvedBy: clampStr(adminEmail, 160),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function revokeApprovedEmail(targetEmail: string): Promise<void> {
+  const normalized = targetEmail.trim().toLowerCase();
+  const path = `approvedEmails/${normalized}`;
+  try {
+    await deleteDoc(doc(db, 'approvedEmails', normalized));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
 }
 
 export async function updateUserPermissions(

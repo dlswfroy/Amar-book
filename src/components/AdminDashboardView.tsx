@@ -2,10 +2,13 @@ import React, { useEffect, useState } from 'react';
 import {
   Ban,
   Check,
+  CheckCircle2,
   FileUp,
   Loader2,
+  MailPlus,
   ShieldCheck,
   Sparkles,
+  Trash2,
   Users,
   Wifi,
   WifiOff,
@@ -13,10 +16,14 @@ import {
 import { useAuth } from '../contexts/AuthContext';
 import {
   ADMIN_EMAIL,
+  approveUserByEmail,
   fetchAccessSettings,
+  revokeApprovedEmail,
   subscribeAllUsers,
+  subscribeApprovedEmails,
   updateAccessSettings,
   updateUserPermissions,
+  type ApprovedEmailRecord,
   type UserProfileRecord,
 } from '../firebase';
 import { toBnDigits } from '../utils/bengali';
@@ -46,12 +53,20 @@ function formatLastSeen(lastSeenMs: number): string {
 export const AdminDashboardView: React.FC = () => {
   const { user, isAdmin } = useAuth();
   const [users, setUsers] = useState<UserProfileRecord[]>([]);
+  const [approvedEmails, setApprovedEmails] = useState<ApprovedEmailRecord[]>([]);
   const [autoApprove, setAutoApprove] = useState<boolean>(true);
   const [loading, setLoading] = useState<boolean>(true);
   const [savingPolicy, setSavingPolicy] = useState<boolean>(false);
   const [busyUid, setBusyUid] = useState<string | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
+  const [noticeText, setNoticeText] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  // Direct email approval form state
+  const [emailInput, setEmailInput] = useState<string>('');
+  const [allowGenerateInput, setAllowGenerateInput] = useState<boolean>(true);
+  const [allowUploadInput, setAllowUploadInput] = useState<boolean>(true);
+  const [submittingEmail, setSubmittingEmail] = useState<boolean>(false);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNowMs(Date.now()), 30_000);
@@ -63,9 +78,13 @@ export const AdminDashboardView: React.FC = () => {
     setLoading(true);
     setErrorText(null);
 
-    const unsubscribe = subscribeAllUsers((nextUsers) => {
+    const unsubscribeUsers = subscribeAllUsers((nextUsers) => {
       setUsers(nextUsers);
       setLoading(false);
+    });
+
+    const unsubscribeEmails = subscribeApprovedEmails((nextEmails) => {
+      setApprovedEmails(nextEmails);
     });
 
     fetchAccessSettings()
@@ -76,7 +95,10 @@ export const AdminDashboardView: React.FC = () => {
         console.error('Failed to load access settings:', err);
       });
 
-    return () => unsubscribe();
+    return () => {
+      unsubscribeUsers();
+      unsubscribeEmails();
+    };
   }, [isAdmin]);
 
   if (!isAdmin) {
@@ -91,11 +113,15 @@ export const AdminDashboardView: React.FC = () => {
   const permittedUsersCount = users.filter(
     (u) => !u.isBlocked && (u.canGenerate || u.canUploadFile)
   ).length;
+  const pendingApprovalUsers = users.filter(
+    (u) => u.email !== ADMIN_EMAIL && !u.isBlocked && !u.canGenerate && !u.canUploadFile
+  );
 
   const handleToggleAutoApprove = async () => {
     if (!user?.email) return;
     setSavingPolicy(true);
     setErrorText(null);
+    setNoticeText(null);
     const nextVal = !autoApprove;
     try {
       await updateAccessSettings(user.email, nextVal);
@@ -107,6 +133,83 @@ export const AdminDashboardView: React.FC = () => {
     }
   };
 
+  const handleApproveEmailSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user?.email) return;
+    const targetEmail = emailInput.trim().toLowerCase();
+    if (!targetEmail) return;
+
+    setSubmittingEmail(true);
+    setErrorText(null);
+    setNoticeText(null);
+    try {
+      await approveUserByEmail(user.email, targetEmail, {
+        canGenerate: allowGenerateInput,
+        canUploadFile: allowUploadInput,
+      });
+
+      // Also update existing registered user immediately if already present
+      const matchingUser = users.find((u) => u.email.trim().toLowerCase() === targetEmail);
+      if (matchingUser && matchingUser.email !== ADMIN_EMAIL) {
+        await updateUserPermissions(matchingUser.uid, {
+          canGenerate: allowGenerateInput,
+          canUploadFile: allowUploadInput,
+          isBlocked: false,
+        });
+      }
+
+      setEmailInput('');
+      setNoticeText(`${targetEmail} ইমেইলটিকে অনুমোদন দেওয়া হয়েছে।`);
+    } catch (err: unknown) {
+      setErrorText(err instanceof Error ? err.message : 'ইমেইল অনুমোদন করা যায়নি।');
+    } finally {
+      setSubmittingEmail(false);
+    }
+  };
+
+  const handleRevokeApprovedEmail = async (email: string) => {
+    setErrorText(null);
+    setNoticeText(null);
+    try {
+      await revokeApprovedEmail(email);
+      const matchingUser = users.find((u) => u.email.trim().toLowerCase() === email.toLowerCase());
+      if (matchingUser && matchingUser.email !== ADMIN_EMAIL) {
+        await updateUserPermissions(matchingUser.uid, {
+          canGenerate: false,
+          canUploadFile: false,
+        });
+      }
+      setNoticeText(`${email} ইমেইলের অনুমোদন বাতিল করা হয়েছে।`);
+    } catch (err: unknown) {
+      setErrorText(err instanceof Error ? err.message : 'ইমেইল অনুমোদন বাতিল করা যায়নি।');
+    }
+  };
+
+  const handleQuickApproveUser = async (target: UserProfileRecord) => {
+    if (target.email === ADMIN_EMAIL) return;
+    setBusyUid(target.uid);
+    setErrorText(null);
+    setNoticeText(null);
+    try {
+      await updateUserPermissions(target.uid, {
+        canGenerate: true,
+        canUploadFile: true,
+        isBlocked: false,
+      });
+      if (user?.email && target.email) {
+        await approveUserByEmail(user.email, target.email, {
+          canGenerate: true,
+          canUploadFile: true,
+        });
+      }
+      setNoticeText(`${target.email} কে প্রশ্ন তৈরি ও ফাইল আপলোডের অনুমোদন দেওয়া হয়েছে।`);
+    } catch (err: unknown) {
+      setErrorText(err instanceof Error ? err.message : 'ইউজারের অনুমোদন দেওয়া যায়নি।');
+    } finally {
+      setBusyUid(null);
+    }
+  };
+
   const handleTogglePermission = async (
     target: UserProfileRecord,
     field: 'canGenerate' | 'canUploadFile' | 'isBlocked'
@@ -114,6 +217,7 @@ export const AdminDashboardView: React.FC = () => {
     if (target.email === ADMIN_EMAIL && field === 'isBlocked') return;
     setBusyUid(target.uid);
     setErrorText(null);
+    setNoticeText(null);
     try {
       await updateUserPermissions(target.uid, {
         [field]: !target[field],
@@ -126,68 +230,154 @@ export const AdminDashboardView: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900">ইউজার ও অ্যাক্সেস নিয়ন্ত্রণ প্যানেল</h1>
-          <p className="text-xs text-slate-500 mt-1">
-            মোট কতজন ইউজার লগইন অবস্থায় (অনলাইন) আছে তা দেখুন এবং কারা প্রশ্ন তৈরি ও ফাইল আপলোড করতে পারবে তা নিয়ন্ত্রণ করুন
+    <div className="space-y-5">
+      <div>
+        <h1 className="text-xl font-bold text-slate-900">ইউজার ও ইমেইল অনুমোদন প্যানেল</h1>
+        <p className="text-xs text-slate-500 mt-1">
+          কতজন অনলাইন আছে দেখুন, যেকোনো ইমেইলকে সরাসরি অনুমোদন দিন এবং কারা প্রশ্ন তৈরি ও ফাইল আপলোড করতে পারবে তা নিয়ন্ত্রণ করুন
+        </p>
+      </div>
+
+      {/* Compact 3-column KPI Row (even on mobile so controls below stay immediately reachable) */}
+      <div className="grid grid-cols-3 gap-2.5 sm:gap-4">
+        <div className="rounded-xl border border-slate-200 bg-white p-3 sm:p-4 shadow-xs">
+          <div className="flex items-center justify-between text-[11px] sm:text-xs font-medium text-slate-500">
+            <span>এখন অনলাইন</span>
+            <Wifi className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-600 shrink-0" aria-hidden="true" />
+          </div>
+          <p className="mt-1.5 text-lg sm:text-2xl font-bold text-emerald-700 font-mono-num">
+            {toBnDigits(onlineUsersCount)} জন
           </p>
+          <p className="mt-0.5 text-[10px] sm:text-[11px] text-slate-500">সক্রিয় সেশন</p>
+        </div>
+
+        <div className="rounded-xl border border-slate-200 bg-white p-3 sm:p-4 shadow-xs">
+          <div className="flex items-center justify-between text-[11px] sm:text-xs font-medium text-slate-500">
+            <span>মোট ইউজার</span>
+            <Users className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-slate-600 shrink-0" aria-hidden="true" />
+          </div>
+          <p className="mt-1.5 text-lg sm:text-2xl font-bold text-slate-900 font-mono-num">
+            {toBnDigits(users.length)} জন
+          </p>
+          <p className="mt-0.5 text-[10px] sm:text-[11px] text-slate-500">নিবন্ধিত</p>
+        </div>
+
+        <div className="rounded-xl border border-slate-200 bg-white p-3 sm:p-4 shadow-xs">
+          <div className="flex items-center justify-between text-[11px] sm:text-xs font-medium text-slate-500">
+            <span>অনুমোদিত</span>
+            <ShieldCheck className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-sky-600 shrink-0" aria-hidden="true" />
+          </div>
+          <p className="mt-1.5 text-lg sm:text-2xl font-bold text-slate-900 font-mono-num">
+            {toBnDigits(permittedUsersCount)} জন
+          </p>
+          <p className="mt-0.5 text-[10px] sm:text-[11px] text-slate-500">অ্যাক্সেস সক্রিয়</p>
         </div>
       </div>
 
-      {/* KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>এখন লগইন (অনলাইন)</span>
-            <Wifi className="w-4 h-4 text-emerald-600" aria-hidden="true" />
+      {/* Direct Email Approval Box */}
+      <div className="rounded-xl border border-emerald-200 bg-white p-4 sm:p-5 shadow-xs space-y-3.5">
+        <div className="flex items-start gap-2.5">
+          <MailPlus className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" aria-hidden="true" />
+          <div>
+            <h2 className="text-sm font-bold text-slate-900">
+              ইমেইল লিখে সরাসরি অনুমোদন দিন
+            </h2>
+            <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
+              যেকোনো ব্যবহারকারীর ইমেইল লিখুন — সে আগে লগইন করে থাকুক বা পরে নতুন অ্যাকাউন্ট খুলুক, অনুমোদিত ইমেইল হিসেবে যুক্ত হয়ে যাবে।
+            </p>
           </div>
-          <p className="mt-2 text-2xl font-bold text-emerald-700 font-mono-num">
-            {toBnDigits(onlineUsersCount)} জন
-          </p>
-          <p className="mt-1 text-[11px] text-slate-500">
-            সক্রিয় সেশন (গত ৩ মিনিটের মধ্যে)
-          </p>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>মোট নিবন্ধিত ইউজার</span>
-            <Users className="w-4 h-4 text-slate-600" aria-hidden="true" />
+        <form onSubmit={handleApproveEmailSubmit} className="space-y-3">
+          <div className="flex flex-col sm:flex-row gap-2.5">
+            <input
+              type="email"
+              required
+              value={emailInput}
+              onChange={(e) => setEmailInput(e.target.value)}
+              placeholder="ইমেইল ঠিকানা লিখুন (যেমন: user@gmail.com)"
+              className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
+            />
+            <button
+              type="submit"
+              disabled={submittingEmail}
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400 px-4 py-2 text-xs sm:text-sm font-semibold text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {submittingEmail ? (
+                <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+              ) : (
+                <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+              )}
+              <span>ইমেইল অনুমোদন দিন</span>
+            </button>
           </div>
-          <p className="mt-2 text-2xl font-bold text-slate-900 font-mono-num">
-            {toBnDigits(users.length)} জন
-          </p>
-          <p className="mt-1 text-[11px] text-slate-500">
-            ইমেইল যাচাইকৃত মোট ব্যবহারকারী
-          </p>
-        </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>অনুমোদিত ইউজার</span>
-            <ShieldCheck className="w-4 h-4 text-sky-600" aria-hidden="true" />
+          <div className="flex flex-wrap items-center gap-4 text-xs text-slate-700">
+            <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={allowGenerateInput}
+                onChange={(e) => setAllowGenerateInput(e.target.checked)}
+                className="h-4 w-4 accent-emerald-600 rounded cursor-pointer"
+              />
+              <span>নতুন প্রশ্ন তৈরি করতে পারবে</span>
+            </label>
+            <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={allowUploadInput}
+                onChange={(e) => setAllowUploadInput(e.target.checked)}
+                className="h-4 w-4 accent-emerald-600 rounded cursor-pointer"
+              />
+              <span>ফাইল (PDF/ছবি) আপলোড করতে পারবে</span>
+            </label>
           </div>
-          <p className="mt-2 text-2xl font-bold text-slate-900 font-mono-num">
-            {toBnDigits(permittedUsersCount)} জন
-          </p>
-          <p className="mt-1 text-[11px] text-slate-500">
-            প্রশ্ন তৈরি বা ফাইল আপলোড সক্রিয়
-          </p>
-        </div>
+        </form>
+
+        {approvedEmails.length > 0 && (
+          <div className="pt-3 border-t border-slate-100 space-y-2">
+            <p className="text-xs font-semibold text-slate-700">
+              অনুমোদিত ইমেইল তালিকা ({toBnDigits(approvedEmails.length)}টি)
+            </p>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+              {approvedEmails.map((item) => (
+                <div
+                  key={item.email}
+                  className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs"
+                >
+                  <div className="min-w-0">
+                    <p className="font-mono font-medium text-slate-900 truncate">{item.email}</p>
+                    <p className="text-[11px] text-slate-500">
+                      {item.canGenerate ? 'প্রশ্ন তৈরি: চালু' : 'প্রশ্ন তৈরি: বন্ধ'} ·{' '}
+                      {item.canUploadFile ? 'ফাইল আপলোড: চালু' : 'ফাইল আপলোড: বন্ধ'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleRevokeApprovedEmail(item.email)}
+                    className="p-1.5 text-slate-400 hover:text-red-600 rounded transition-colors shrink-0 cursor-pointer"
+                    title="অনুমোদন বাতিল করুন"
+                    aria-label="অনুমোদন বাতিল করুন"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Global Auto-Approve Policy */}
-      <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="space-y-1">
           <h2 className="text-sm font-bold text-slate-900">
             নতুন ইউজারের স্বয়ংক্রিয় অনুমতি নীতি
           </h2>
           <p className="text-xs text-slate-600 leading-relaxed">
             {autoApprove
-              ? 'চালু আছে: নতুন কেউ ভেরিফায়েড অ্যাকাউন্ট খুললে সাথে সাথেই প্রশ্ন তৈরি ও ফাইল আপলোড করতে পারবে। আপনি চাইলে নিচ থেকে যেকোনো সময় বন্ধ করতে পারবেন।'
-              : 'বন্ধ আছে (অনুমোদন প্রয়োজন): নতুন ইউজার লগইন করলেও আপনি নিচ থেকে অনুমতি না দেওয়া পর্যন্ত সে প্রশ্ন তৈরি বা ফাইল আপলোড করতে পারবে না।'}
+              ? 'চালু আছে: যেকোনো ভেরিফায়েড নতুন ইউজার সাথে সাথেই প্রশ্ন তৈরি ও ফাইল আপলোড করতে পারবে।'
+              : 'বন্ধ আছে: উপরে অনুমোদন দেওয়া ইমেইল ছাড়া নতুন ইউজাররা আপনার অনুমতির আগে প্রশ্ন তৈরি বা ফাইল আপলোড করতে পারবে না।'}
           </p>
         </div>
         <button
@@ -214,10 +404,50 @@ export const AdminDashboardView: React.FC = () => {
         </div>
       )}
 
-      {/* User Management List */}
+      {noticeText && (
+        <div
+          role="status"
+          className="rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-900"
+        >
+          {noticeText}
+        </div>
+      )}
+
+      {/* Pending Approval Highlight */}
+      {pendingApprovalUsers.length > 0 && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50/70 p-4 space-y-2.5">
+          <p className="text-xs font-bold text-amber-950">
+            অনুমোদনের অপেক্ষায় থাকা ইউজার ({toBnDigits(pendingApprovalUsers.length)} জন)
+          </p>
+          <div className="space-y-2">
+            {pendingApprovalUsers.map((u) => (
+              <div
+                key={u.uid}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-white px-3 py-2.5"
+              >
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-slate-900 truncate">{u.displayName}</p>
+                  <p className="text-[11px] font-mono text-slate-600 truncate">{u.email}</p>
+                </div>
+                <button
+                  type="button"
+                  disabled={busyUid === u.uid}
+                  onClick={() => void handleQuickApproveUser(u)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white cursor-pointer"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>অনুমোদন দিন</span>
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Registered User Management List */}
       <div className="rounded-xl border border-slate-200 bg-white shadow-xs overflow-hidden">
         <div className="border-b border-slate-100 px-4 sm:px-5 py-3.5 flex items-center justify-between">
-          <h2 className="text-sm font-bold text-slate-900">সকল ব্যবহারকারীর তালিকা ও নিয়ন্ত্রণ</h2>
+          <h2 className="text-sm font-bold text-slate-900">নিবন্ধিত সকল ইউজারের তালিকা ও নিয়ন্ত্রণ</h2>
           <span className="text-xs text-slate-500">তাৎক্ষণিক লাইভ আপডেট</span>
         </div>
 
@@ -236,6 +466,7 @@ export const AdminDashboardView: React.FC = () => {
               const online = isUserCurrentlyOnline(u, nowMs);
               const isSelfAdmin = u.email === ADMIN_EMAIL;
               const isBusy = busyUid === u.uid;
+              const isPending = !isSelfAdmin && !u.isBlocked && !u.canGenerate && !u.canUploadFile;
 
               return (
                 <div
@@ -293,6 +524,18 @@ export const AdminDashboardView: React.FC = () => {
 
                   {/* Action Controls */}
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {isPending && (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleQuickApproveUser(u)}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white transition-colors cursor-pointer"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>অনুমোদন দিন</span>
+                      </button>
+                    )}
+
                     <button
                       type="button"
                       disabled={isBusy || isSelfAdmin}

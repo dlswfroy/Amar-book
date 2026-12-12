@@ -79,6 +79,7 @@ function replaceCommandWithOneArg(
 export function normalizeLiteralNewlines(text: string): string {
   if (!text) return '';
   return text
+    .replace(/<br\s*\/?>/gi, '\n')
     .replace(/\r\n/g, '\n')
     .replace(/\\r\\n/g, '\n')
     .replace(/\\n(?!(?:eq?|u|abla|eg|ot(?:in)?|i|less|gtr|leq|geq|atural|ewline)\b)/g, '\n');

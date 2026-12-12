@@ -70,6 +70,24 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidEmailId(id) {
+      return id is string
+        && id.size() >= 3
+        && id.size() <= 160
+        && id.matches('^[a-zA-Z0-9._%+\\-]+@[a-zA-Z0-9.\\-]+\\.[a-zA-Z]{2,}$');
+    }
+
+    function isValidApprovedEmail(data, emailId) {
+      return data.keys().hasAll(['email', 'canGenerate', 'canUploadFile', 'approvedBy', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'canGenerate', 'canUploadFile', 'approvedBy', 'updatedAt'])
+        && isValidEmailId(data.email)
+        && data.email == emailId
+        && data.canGenerate is bool
+        && data.canUploadFile is bool
+        && data.approvedBy is string && data.approvedBy.size() <= 160
+        && data.updatedAt is timestamp;
+    }
+
     function isValidQuestionPaper(data, userId, paperId) {
       return data.keys().hasAll([
           'id', 'ownerId', 'clientCreatedAt', 'createdAt', 'updatedAt',
@@ -123,12 +141,41 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    match /approvedEmails/{emailId} {
+      allow get: if isAdmin()
+        || (isVerifiedUser() && isValidEmailId(emailId) && request.auth.token.email.lower() == emailId);
+      allow list: if isAdmin();
+      allow create, update: if isAdmin()
+        && isValidEmailId(emailId)
+        && isValidApprovedEmail(incoming(), emailId)
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidEmailId(emailId);
+    }
+
     function hasFullProfileSchema(data) {
       return data.keys().hasAll([
         'uid', 'displayName', 'email', 'photoURL', 'role',
         'canGenerate', 'canUploadFile', 'isBlocked', 'isOnline',
         'lastSeenAt', 'createdAt', 'updatedAt'
       ]);
+    }
+
+    function isPermittedInitialFlags(data) {
+      return (data.canGenerate == false && data.canUploadFile == false)
+        || (
+          data.canGenerate == true
+          && data.canUploadFile == true
+          && (
+            !exists(/databases/$(database)/documents/appSettings/access)
+            || get(/databases/$(database)/documents/appSettings/access).data.autoApproveNewUsers == true
+          )
+        )
+        || (
+          request.auth.token.email != null
+          && exists(/databases/$(database)/documents/approvedEmails/$(request.auth.token.email.lower()))
+          && (!data.canGenerate || get(/databases/$(database)/documents/approvedEmails/$(request.auth.token.email.lower())).data.canGenerate == true)
+          && (!data.canUploadFile || get(/databases/$(database)/documents/approvedEmails/$(request.auth.token.email.lower())).data.canUploadFile == true)
+        );
     }
 
     match /users/{userId} {
@@ -144,20 +191,7 @@ service cloud.firestore {
         && incoming().isBlocked == false
         && (
           (isAdmin() && incoming().role == 'admin' && incoming().canGenerate == true && incoming().canUploadFile == true)
-          || (
-            incoming().role == 'user'
-            && (
-              (incoming().canGenerate == false && incoming().canUploadFile == false)
-              || (
-                incoming().canGenerate == true
-                && incoming().canUploadFile == true
-                && (
-                  !exists(/databases/$(database)/documents/appSettings/access)
-                  || get(/databases/$(database)/documents/appSettings/access).data.autoApproveNewUsers == true
-                )
-              )
-            )
-          )
+          || (incoming().role == 'user' && isPermittedInitialFlags(incoming()))
         );
       allow update: if isValidId(userId) && isValidUserProfile(incoming(), userId) && (
         // Action 1a: Owner updates own display info or online presence heartbeat (cannot touch RBAC fields)
@@ -186,20 +220,7 @@ service cloud.firestore {
           && incoming().isBlocked == false
           && (
             (isAdmin() && incoming().role == 'admin' && incoming().canGenerate == true && incoming().canUploadFile == true)
-            || (
-              incoming().role == 'user'
-              && (
-                (incoming().canGenerate == false && incoming().canUploadFile == false)
-                || (
-                  incoming().canGenerate == true
-                  && incoming().canUploadFile == true
-                  && (
-                    !exists(/databases/$(database)/documents/appSettings/access)
-                    || get(/databases/$(database)/documents/appSettings/access).data.autoApproveNewUsers == true
-                  )
-                )
-              )
-            )
+            || (incoming().role == 'user' && isPermittedInitialFlags(incoming()))
           )
         )
         ||
