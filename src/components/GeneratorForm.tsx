@@ -64,7 +64,7 @@ export const GeneratorForm: React.FC<GeneratorFormProps> = ({
 
   // Institutional header fields
   const [showHeaderOptions, setShowHeaderOptions] = useState<boolean>(false);
-  const [institutionName, setInstitutionName] = useState<string>('জাতীয় শিক্ষাক্রম মডেল মাধ্যমিক বিদ্যালয়');
+  const [institutionName, setInstitutionName] = useState<string>('টপ গ্রেড টিউটোরিয়াল');
   const [examTitle, setExamTitle] = useState<string>('অর্ধবার্ষিক মূল্যায়ন পরীক্ষা');
   const [duration, setDuration] = useState<string>('২ ঘণ্টা ৩০ মিনিট');
   const [customInstructions, setCustomInstructions] = useState<string>('');

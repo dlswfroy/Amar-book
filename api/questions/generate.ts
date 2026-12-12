@@ -376,7 +376,7 @@ export default async function handler(req: any, res: any) {
 
   try {
     const body = (typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body || {}) as Record<string, any>;
-    const institutionName = String(body.institutionName || 'জাতীয় শিক্ষাক্রম মডেল একাডেমি').trim();
+    const institutionName = String(body.institutionName || 'টপ গ্রেড টিউটোরিয়াল').trim();
     const examTitle = String(body.examTitle || 'শ্রেণি মূল্যায়ন পরীক্ষা').trim();
     const classLevel = String(body.classLevel || '৯ম-১০ম শ্রেণি (এসএসসি)').trim();
     const subject = String(body.subject || 'বিজ্ঞান').trim();
