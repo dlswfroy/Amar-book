@@ -1,0 +1,130 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Hardened Primitive Helpers
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'photoURL', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == userId && data.uid == request.auth.uid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.email is string && data.email.size() <= 160
+        && data.photoURL is string && data.photoURL.size() <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidQuestionPaper(data, userId, paperId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'clientCreatedAt', 'createdAt', 'updatedAt',
+          'institutionName', 'examTitle', 'classLevel', 'subject', 'chapter',
+          'setCode', 'duration', 'totalMarks', 'curriculumNote',
+          'isScience', 'isMath', 'isEnglish', 'summary',
+          'cqQuestions', 'shortQuestions', 'mcqQuestions', 'englishItems'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'clientCreatedAt', 'createdAt', 'updatedAt',
+          'institutionName', 'examTitle', 'classLevel', 'subject', 'chapter',
+          'setCode', 'duration', 'totalMarks', 'curriculumNote',
+          'isScience', 'isMath', 'isEnglish', 'summary',
+          'cqQuestions', 'shortQuestions', 'mcqQuestions', 'englishItems'
+        ])
+        && isValidId(data.id) && data.id == paperId
+        && isValidId(data.ownerId) && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.clientCreatedAt is string && data.clientCreatedAt.size() >= 1 && data.clientCreatedAt.size() <= 64
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && data.institutionName is string && data.institutionName.size() <= 200
+        && data.examTitle is string && data.examTitle.size() <= 250
+        && data.classLevel is string && data.classLevel.size() <= 120
+        && data.subject is string && data.subject.size() <= 120
+        && data.chapter is string && data.chapter.size() <= 200
+        && data.setCode is string && data.setCode.size() <= 80
+        && data.duration is string && data.duration.size() <= 80
+        && (data.totalMarks is int || data.totalMarks is float) && data.totalMarks >= 0 && data.totalMarks <= 1000
+        && data.curriculumNote is string && data.curriculumNote.size() <= 2000
+        && data.isScience is bool
+        && data.isMath is bool
+        && data.isEnglish is bool
+        && data.summary is map && data.summary.keys().size() <= 15
+        && data.cqQuestions is list && data.cqQuestions.size() <= 20
+        && (data.cqQuestions.size() == 0 || data.cqQuestions[0] is map)
+        && data.shortQuestions is list && data.shortQuestions.size() <= 30
+        && (data.shortQuestions.size() == 0 || data.shortQuestions[0] is map)
+        && data.mcqQuestions is list && data.mcqQuestions.size() <= 50
+        && (data.mcqQuestions.size() == 0 || data.mcqQuestions[0] is map)
+        && data.englishItems is list && data.englishItems.size() <= 40
+        && (data.englishItems.size() == 0 || data.englishItems[0] is map);
+    }
+
+    match /users/{userId} {
+      allow get: if isVerifiedOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoURL', 'updatedAt']);
+      allow delete: if false;
+
+      match /papers/{paperId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(paperId);
+        allow list: if isVerifiedOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(paperId)
+          && isValidQuestionPaper(incoming(), userId, paperId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(paperId)
+          && isValidQuestionPaper(incoming(), userId, paperId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().id == existing().id
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['institutionName', 'examTitle', 'updatedAt']);
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(paperId);
+      }
+    }
+  }
+}
