@@ -60,12 +60,20 @@ export default function App() {
   const [checkingApproval, setCheckingApproval] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const isApproved = Boolean(
-    isAdmin ||
-      (userProfile &&
-        !userProfile.isBlocked &&
-        (userProfile.canGenerate || userProfile.canUploadFile))
+  const canUseGenerate = Boolean(
+    isAdmin || (userProfile && !userProfile.isBlocked && userProfile.canGenerate)
   );
+  const canUseUpload = Boolean(
+    isAdmin || (userProfile && !userProfile.isBlocked && userProfile.canUploadFile)
+  );
+  const isApproved = canUseGenerate || canUseUpload;
+
+  const effectiveDeckMode: 'generate' | 'upload' =
+    deckMode === 'upload' && canUseUpload
+      ? 'upload'
+      : canUseGenerate
+        ? 'generate'
+        : 'upload';
 
   // If user logs out or switches away from admin privileges, return cleanly to studio
   useEffect(() => {
@@ -73,6 +81,15 @@ export default function App() {
       setActiveTab('studio');
     }
   }, [activeTab, isAdmin]);
+
+  // Keep deckMode aligned with granted permissions
+  useEffect(() => {
+    if (deckMode === 'generate' && !canUseGenerate && canUseUpload) {
+      setDeckMode('upload');
+    } else if (deckMode === 'upload' && !canUseUpload && canUseGenerate) {
+      setDeckMode('generate');
+    }
+  }, [deckMode, canUseGenerate, canUseUpload]);
 
   // Isolate each user's workspace: reset state on logout/unapproved and load only approved user's saved papers
   useEffect(() => {
@@ -444,7 +461,7 @@ export default function App() {
                   : 'border-transparent hover:text-slate-900'
               }`}
             >
-              প্রশ্ন তৈরি
+              {canUseGenerate ? 'প্রশ্ন তৈরি' : 'ফাইল সমাধান'}
             </button>
             <button
               type="button"
@@ -589,52 +606,54 @@ export default function App() {
                 </span>
               </div>
 
-              <div className="grid grid-cols-2 gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setErrorMessage(null);
-                    setDeckMode('generate');
-                  }}
-                  className={`px-3 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
-                    deckMode === 'generate'
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  নতুন প্রশ্ন তৈরি
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setErrorMessage(null);
-                    setDeckMode('upload');
-                  }}
-                  className={`px-3 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
-                    deckMode === 'upload'
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  ফাইল (PDF/ছবি) সমাধান
-                </button>
-              </div>
+              {canUseGenerate && canUseUpload && (
+                <div className="grid grid-cols-2 gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setErrorMessage(null);
+                      setDeckMode('generate');
+                    }}
+                    className={`px-3 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                      effectiveDeckMode === 'generate'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    নতুন প্রশ্ন তৈরি
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setErrorMessage(null);
+                      setDeckMode('upload');
+                    }}
+                    className={`px-3 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                      effectiveDeckMode === 'upload'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    ফাইল (PDF/ছবি) সমাধান
+                  </button>
+                </div>
+              )}
 
-              {deckMode === 'generate' ? (
+              {effectiveDeckMode === 'generate' && canUseGenerate ? (
                 <GeneratorForm
                   onGenerate={handleGenerate}
                   isLoading={isLoading}
                   errorMessage={errorMessage}
                   accessRestriction={generateRestriction}
                 />
-              ) : (
+              ) : canUseUpload ? (
                 <FileSolverForm
                   onSolveFiles={handleSolveFiles}
                   isLoading={isLoading}
                   errorMessage={errorMessage}
                   accessRestriction={uploadRestriction}
                 />
-              )}
+              ) : null}
             </aside>
 
             {/* Right Interactive Document Stage */}
@@ -643,7 +662,7 @@ export default function App() {
                 <div className="rounded-xl border border-slate-200 bg-white p-12 text-center shadow-xs space-y-3">
                   <Loader2 className="w-8 h-8 animate-spin text-emerald-600 mx-auto" aria-hidden="true" />
                   <h2 className="text-base font-bold text-slate-900">
-                    {deckMode === 'upload'
+                    {effectiveDeckMode === 'upload'
                       ? 'আপলোডকৃত ফাইল বিশ্লেষণ ও হ্যান্ড নোট তৈরি হচ্ছে...'
                       : 'আপনার প্রশ্নপত্র ও হ্যান্ড নোট তৈরি হচ্ছে...'}
                   </h2>
@@ -669,12 +688,16 @@ export default function App() {
                       স্বাগতম, {userFirstName} — আপনার ফ্রেস পাতা প্রস্তুত
                     </h2>
                     <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                      নতুন প্রশ্ন ও হ্যান্ড নোট তৈরি করতে অথবা PDF/ছবি আপলোড করে সমাধান পেতে বাম পাশের ফর্ম ব্যবহার করুন। আপনার তৈরি প্রতিটি সেট শুধু আপনার নিজের অ্যাকাউন্টেই সংরক্ষিত থাকবে।
+                      {canUseGenerate && canUseUpload
+                        ? 'নতুন প্রশ্ন ও হ্যান্ড নোট তৈরি করতে অথবা PDF/ছবি আপলোড করে সমাধান পেতে বাম পাশের ফর্ম ব্যবহার করুন। আপনার তৈরি প্রতিটি সেট শুধু আপনার নিজের অ্যাকাউন্টেই সংরক্ষিত থাকবে।'
+                        : canUseGenerate
+                          ? 'নতুন প্রশ্ন ও হ্যান্ড নোট তৈরি করতে বাম পাশের ফর্ম ব্যবহার করুন। আপনার তৈরি প্রতিটি সেট শুধু আপনার নিজের অ্যাকাউন্টেই সংরক্ষিত থাকবে।'
+                          : 'PDF বা বইয়ের ছবি আপলোড করে সহজ সরল হ্যান্ড নোট সমাধান পেতে বাম পাশের ফর্ম ব্যবহার করুন। আপনার তৈরি প্রতিটি সেট শুধু আপনার নিজের অ্যাকাউন্টেই সংরক্ষিত থাকবে।'}
                     </p>
                   </div>
 
                   <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
-                    {deckMode === 'upload' && (
+                    {canUseGenerate && effectiveDeckMode === 'upload' && (
                       <button
                         type="button"
                         onClick={() => setDeckMode('generate')}
