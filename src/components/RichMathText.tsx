@@ -48,47 +48,60 @@ function parseSegments(rawInput: string): Segment[] {
 export const RichMathText: React.FC<RichMathTextProps> = ({ text, className = '' }) => {
   const segments = parseSegments(text);
 
-  return (
-    <span className={className}>
-      {segments.map((seg, idx) => {
-        if (seg.type === 'text') {
-          return (
-            <React.Fragment key={idx}>
-              {seg.content.split('\n').map((line, lIdx, arr) => (
-                <React.Fragment key={lIdx}>
-                  {line}
-                  {lIdx < arr.length - 1 && <br />}
-                </React.Fragment>
-              ))}
+  // Merge leading punctuation (like । , . ; )) from a following text segment onto the inline math span
+  const rendered: React.ReactNode[] = [];
+  for (let idx = 0; idx < segments.length; idx++) {
+    const seg = segments[idx];
+    if (seg.type === 'text') {
+      if (!seg.content) continue;
+      rendered.push(
+        <React.Fragment key={idx}>
+          {seg.content.split('\n').map((line, lIdx, arr) => (
+            <React.Fragment key={lIdx}>
+              {line}
+              {lIdx < arr.length - 1 && <br />}
             </React.Fragment>
-          );
-        }
+          ))}
+        </React.Fragment>
+      );
+      continue;
+    }
 
-        const html = katex.renderToString(seg.content, {
-          displayMode: seg.type === 'block',
-          throwOnError: false,
-          strict: false,
-          output: 'html',
-        });
+    const html = katex.renderToString(seg.content, {
+      displayMode: seg.type === 'block',
+      throwOnError: false,
+      strict: false,
+      output: 'html',
+    });
 
-        if (seg.type === 'block') {
-          return (
-            <span
-              key={idx}
-              className="block my-2 overflow-x-auto py-1 text-center"
-              dangerouslySetInnerHTML={{ __html: html }}
-            />
-          );
-        }
+    if (seg.type === 'block') {
+      rendered.push(
+        <span
+          key={idx}
+          className="block my-2 overflow-x-auto py-1 text-center"
+          dangerouslySetInnerHTML={{ __html: html }}
+        />
+      );
+      continue;
+    }
 
-        return (
-          <span
-            key={idx}
-            className="inline-block align-middle mx-0.5"
-            dangerouslySetInnerHTML={{ __html: html }}
-          />
-        );
-      })}
-    </span>
-  );
+    let trailingPunct = '';
+    const nextSeg = segments[idx + 1];
+    if (nextSeg && nextSeg.type === 'text') {
+      const m = nextSeg.content.match(/^([।.,;:?!)}\]]+)/);
+      if (m) {
+        trailingPunct = m[1];
+        nextSeg.content = nextSeg.content.slice(trailingPunct.length);
+      }
+    }
+
+    rendered.push(
+      <span key={idx} className="inline-flex items-baseline max-w-full overflow-x-auto align-baseline mx-0.5">
+        <span dangerouslySetInnerHTML={{ __html: html }} />
+        {trailingPunct && <span className="shrink-0">{trailingPunct}</span>}
+      </span>
+    );
+  }
+
+  return <span className={className}>{rendered}</span>;
 };

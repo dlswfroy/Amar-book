@@ -186,33 +186,130 @@ export function cleanLatexToUnicode(text: string): string {
   return s.trim();
 }
 
+function splitMathAwareEquals(line: string): string {
+  const trimmed = line.trim();
+  if (!trimmed) return '';
+
+  // Find top-level '=' positions (outside {...} and not part of <=, >=, !=, ==)
+  const eqPositions: Array<{ index: number; inDollar: boolean }> = [];
+  let inDollar = false;
+  let braceDepth = 0;
+
+  for (let i = 0; i < trimmed.length; i++) {
+    const ch = trimmed[i];
+    if (ch === '$' && trimmed[i - 1] !== '\\') {
+      // Skip $$ display blocks toggle cleanly
+      if (trimmed[i + 1] === '$') {
+        inDollar = !inDollar;
+        i++;
+      } else {
+        inDollar = !inDollar;
+      }
+      continue;
+    }
+    if (ch === '{' && trimmed[i - 1] !== '\\') {
+      braceDepth++;
+      continue;
+    }
+    if (ch === '}' && trimmed[i - 1] !== '\\') {
+      braceDepth = Math.max(0, braceDepth - 1);
+      continue;
+    }
+    if (ch === '=' && braceDepth === 0) {
+      const prev = trimmed[i - 1] || '';
+      const next = trimmed[i + 1] || '';
+      if (prev === '<' || prev === '>' || prev === '!' || prev === '=' || next === '=') {
+        continue;
+      }
+      eqPositions.push({ index: i, inDollar });
+    }
+  }
+
+  const startsWithSideLabel = /^(বামপক্ষ|ডানপক্ষ|L\.H\.S\.?|R\.H\.S\.?)\b/i.test(trimmed);
+  // Determine which '=' signs should trigger a line break
+  // If starts with বামপক্ষ/ডানপক্ষ, keep the first '=' on line 1 (e.g., ডানপক্ষ = 4√ab), break on subsequent '='
+  // Otherwise break on '=' from the 2nd '=' onwards if there are >= 2 '=' signs (or >= 3 for short lines)
+  const splitStarts = startsWithSideLabel
+    ? eqPositions.slice(1)
+    : eqPositions.length >= 2 && trimmed.length > 36
+      ? eqPositions.slice(1)
+      : [];
+
+  if (splitStarts.length === 0) {
+    return trimmed;
+  }
+
+  // Reconstruct segments carefully, balancing $...$ across line breaks
+  const lines: string[] = [];
+  let cursor = 0;
+  let openDollar = false;
+
+  const updateDollarState = (segment: string, initial: boolean): boolean => {
+    let state = initial;
+    for (let i = 0; i < segment.length; i++) {
+      if (segment[i] === '$' && segment[i - 1] !== '\\') {
+        if (segment[i + 1] === '$') i++;
+        state = !state;
+      }
+    }
+    return state;
+  };
+
+  for (const eq of splitStarts) {
+    let rawChunk = trimmed.slice(cursor, eq.index).trim();
+    const wasOpen = openDollar;
+    openDollar = updateDollarState(rawChunk, openDollar);
+
+    if (wasOpen && !rawChunk.startsWith('$')) {
+      rawChunk = `$${rawChunk}`;
+    }
+    if (openDollar && !rawChunk.endsWith('$')) {
+      rawChunk = `${rawChunk}$`;
+    }
+    // Remove empty $$ pairs if created at boundaries
+    rawChunk = rawChunk.replace(/\$\s*\$/g, '').trim();
+    if (rawChunk) {
+      lines.push(rawChunk);
+    }
+    cursor = eq.index; // starts right at '='
+  }
+
+  let tail = trimmed.slice(cursor).trim();
+  if (openDollar && !tail.startsWith('$')) {
+    tail = `$${tail}`;
+  }
+  tail = tail.replace(/\$\s*\$/g, '').trim();
+  if (tail) {
+    lines.push(tail);
+  }
+
+  return lines.join('\n');
+}
+
 export function formatStepLines(text: string): string {
   if (!text) return '';
   let s = normalizeLiteralNewlines(text);
+
+  // Attach orphan punctuation lines (e.g. a lone "।" or ".") back onto the previous line
+  s = s.replace(/\n+\s*([।.,;?!]+)(?=\s*(?:\n|$))/g, '$1');
+
+  // Merge lines where '=' was left dangling at the end of a line onto the same line before re-splitting
+  s = s
+    .replace(/\s*=\s*\$\s*\n+\s*\$/g, ' = ')
+    .replace(/\s*=\s*\n+\s*(?![।.,])/g, ' = ')
+    // Also merge standalone "বামপক্ষ\n= ..." or "ডানপক্ষ\n= ..."
+    .replace(/(বামপক্ষ|ডানপক্ষ|L\.H\.S\.?|R\.H\.S\.?)\s*\n+\s*=\s*/gi, '$1 = ');
 
   s = s
     .replace(/।\s*(?=আমরা জানি|দেওয়া আছে|প্রদত্ত|ধাপ\s*[০-৯0-9]+|বা,|সুতরাং|অতএব|এখন|আবার|তাই|যেহেতু|বামপক্ষ|ডানপক্ষ|উত্তর[:ঃ]|উভয়পক্ষ|প্রশ্নমতে|শর্তমতে)/g, '।\n')
     .replace(/([0-9a-zA-Z)θ²³x।$}])\s+(?=বা,\s)/g, '$1\n')
     .replace(/([।;])\s*(?=ধাপ\s*[০-৯0-9]+\s*[:ঃ])/g, '$1\n')
-    .replace(/\s+(?=বামপক্ষ\s*=|ডানপক্ষ\s*=|L\.H\.S\s*=|R\.H\.S\s*=|∴|অতএব,|সুতরাং,)/g, '\n');
+    .replace(/\s+(?=বামপক্ষ\s*=|ডানপক্ষ\s*=|L\.H\.S\.?\s*=|R\.H\.S\.?\s*=|∴|অতএব,|সুতরাং,)/g, '\n');
 
-  // Split long multi-equals proof lines (e.g. বামপক্ষ = A = B = C = D) vertically
+  // Split chained equations so every '=' starts cleanly at the left of its line
   s = s
     .split('\n')
-    .map((line) => {
-      const trimmed = line.trim();
-      const isProofLine = /^(বামপক্ষ|ডানপক্ষ|L\.H\.S|R\.H\.S)\s*=/.test(trimmed);
-      if (isProofLine) {
-        const parts = trimmed.split(/\s+=\s+/);
-        if (parts.length >= 4) {
-          return `${parts[0]} = ${parts[1]}\n${parts
-            .slice(2)
-            .map((p) => `= ${p}`)
-            .join('\n')}`;
-        }
-      }
-      return trimmed;
-    })
+    .map((line) => splitMathAwareEquals(line))
     .join('\n')
     .replace(/\n{3,}/g, '\n\n');
 

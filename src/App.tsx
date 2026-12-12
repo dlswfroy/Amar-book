@@ -3,6 +3,7 @@ import { FileDown, Loader2 } from 'lucide-react';
 import { FileSolverForm } from './components/FileSolverForm';
 import { GeneratorForm } from './components/GeneratorForm';
 import { PaperPreview } from './components/PaperPreview';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { SavedPapersView } from './components/SavedPapersView';
 import { SAMPLE_QUESTION_PAPER } from './data/samplePaper';
 import { downloadQuestionPaperPdf } from './utils/exportPdf';
@@ -161,21 +162,21 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
-      {/* 3-Zone Top Bar Contract */}
+      {/* 3-Zone Top Bar Contract (responsive 2-row on mobile so tabs never clip) */}
       <header className="no-print sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-xs">
-        <div className="max-w-[1400px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
+        <div className="max-w-[1400px] mx-auto px-3 sm:px-6 md:h-16 py-2 md:py-0 flex flex-wrap md:flex-nowrap items-center justify-between gap-x-3 gap-y-1.5 md:gap-8">
           <a
             href="#top"
             onClick={(e) => {
               e.preventDefault();
               handleTabSwitch('studio');
             }}
-            className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
+            className="order-1 text-base sm:text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
           >
             প্রশ্নপত্র স্টুডিও
           </a>
 
-          <nav className="flex items-center gap-6 text-sm font-medium text-slate-600 overflow-x-auto">
+          <nav className="order-3 w-full md:order-2 md:w-auto border-t border-slate-100 md:border-t-0 pt-1.5 md:pt-0 flex items-center justify-around md:justify-center md:gap-6 text-xs sm:text-sm font-medium text-slate-600">
             <button
               type="button"
               onClick={() => handleTabSwitch('studio')}
@@ -211,7 +212,8 @@ export default function App() {
             </button>
           </nav>
 
-          <div className="shrink-0">
+          <div className="order-2 md:order-3 flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <PWAInstallButton />
             <button
               type="button"
               disabled={isExportingPdf}
@@ -223,7 +225,7 @@ export default function App() {
                   setIsExportingPdf(false);
                 }
               }}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               {isExportingPdf ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
@@ -310,6 +312,7 @@ export default function App() {
           </div>
         )}
       </main>
+      <OfflineIndicator />
     </div>
   );
 }
