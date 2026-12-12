@@ -114,7 +114,7 @@ export default function App() {
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
         <div className="flex flex-col items-center gap-3 text-slate-600">
           <Loader2 className="w-7 h-7 animate-spin text-emerald-600" aria-hidden="true" />
-          <p className="text-sm font-medium">প্রশ্নপত্র স্টুডিও চালু হচ্ছে...</p>
+          <p className="text-sm font-medium">টপগ্রেড টিউটোরিয়াল চালু হচ্ছে...</p>
         </div>
       </div>
     );
@@ -431,7 +431,7 @@ export default function App() {
             }}
             className="order-1 text-base sm:text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
           >
-            প্রশ্নপত্র স্টুডিও
+            টপগ্রেড টিউটোরিয়াল
           </a>
 
           <nav className="order-3 w-full md:order-2 md:w-auto border-t border-slate-100 md:border-t-0 pt-1.5 md:pt-0 flex flex-wrap md:flex-nowrap items-center justify-around md:justify-center gap-x-3 gap-y-1 md:gap-6 text-xs sm:text-sm font-medium text-slate-600">

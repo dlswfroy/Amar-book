@@ -75,9 +75,9 @@ export const LoginPage: React.FC = () => {
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <span className="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center font-bold text-sm shrink-0">
-              প
+              ট
             </span>
-            <span className="text-lg font-bold tracking-tight text-slate-900">প্রশ্নপত্র স্টুডিও</span>
+            <span className="text-lg font-bold tracking-tight text-slate-900">টপগ্রেড টিউটোরিয়াল</span>
           </div>
           <PWAInstallButton />
         </div>
@@ -92,7 +92,7 @@ export const LoginPage: React.FC = () => {
                 NCTB প্রশ্নপত্র ও হ্যান্ড নোট ওয়ার্কস্পেস
               </p>
               <h1 className="text-2xl sm:text-4xl font-bold tracking-tight text-slate-900 leading-tight">
-                আপনার নিজস্ব প্রশ্নপত্র ও সহজ সরল হ্যান্ড নোট স্টুডিও
+                আপনার নিজস্ব প্রশ্নপত্র ও সহজ সরল হ্যান্ড নোট প্ল্যাটফর্ম
               </h1>
               <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
                 মূল সাইটে প্রবেশ করতে অনুগ্রহ করে লগইন করুন। প্রতিটি ব্যবহারকারীর জন্য থাকবে সম্পূর্ণ আলাদা ও সুরক্ষিত ব্যক্তিগত পাতা।
