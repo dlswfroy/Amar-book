@@ -49,23 +49,62 @@ export default function App() {
     }
   }, [savedPapers]);
 
+  async function postJsonApi<T>(url: string, body: unknown, fallbackMessage: string): Promise<T> {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+
+    const rawText = await res.text();
+    let parsed: Record<string, any> | null = null;
+    if (rawText) {
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        parsed = null;
+      }
+    }
+
+    if (!res.ok) {
+      if (parsed && typeof parsed.error === 'string' && parsed.error.trim()) {
+        throw new Error(parsed.error);
+      }
+      if (res.status === 404) {
+        throw new Error(
+          'API সার্ভার খুঁজে পাওয়া যায়নি (404)। নতুন কোড GitHub-এ পুশ করে Vercel-এ পুনরায় Deploy করুন এবং GEMINI_API_KEY সেট করা আছে কিনা দেখুন।'
+        );
+      }
+      if (res.status === 413) {
+        throw new Error(
+          'আপলোড করা ফাইলের সাইজ সার্ভারের সীমার (৪.৫ MB) চেয়ে বেশি। অনুগ্রহ করে ছোট ফাইল বা কম সংখ্যক ছবি দিন।'
+        );
+      }
+      if (res.status === 502 || res.status === 504) {
+        throw new Error(
+          'সার্ভার থেকে উত্তর আসতে বেশি সময় লাগছে। অনুগ্রহ করে কম সংখ্যক প্রশ্ন বা ছোট ফাইল দিয়ে আবার চেষ্টা করুন।'
+        );
+      }
+      throw new Error(fallbackMessage);
+    }
+
+    if (!parsed) {
+      throw new Error(fallbackMessage);
+    }
+
+    return parsed as T;
+  }
+
   const handleGenerate = async (req: GeneratePaperRequest) => {
     setIsLoading(true);
     setErrorMessage(null);
 
     try {
-      const res = await fetch('/api/questions/generate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(req),
-      });
-
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'প্রশ্ন তৈরি করতে সমস্যা হয়েছে।');
-      }
-
-      const generated = data as GeneratedQuestionPaper;
+      const generated = await postJsonApi<GeneratedQuestionPaper>(
+        '/api/questions/generate',
+        req,
+        'প্রশ্ন তৈরি করতে সমস্যা হয়েছে।'
+      );
       setActivePaper(generated);
       setSavedPapers((prev) => [generated, ...prev.filter((p) => p.id !== generated.id)]);
       setActiveTab('studio');
@@ -83,18 +122,11 @@ export default function App() {
     setErrorMessage(null);
 
     try {
-      const res = await fetch('/api/questions/solve-file', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(req),
-      });
-
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'ফাইল থেকে হ্যান্ড নোট তৈরি করতে সমস্যা হয়েছে।');
-      }
-
-      const solved = data as GeneratedQuestionPaper;
+      const solved = await postJsonApi<GeneratedQuestionPaper>(
+        '/api/questions/solve-file',
+        req,
+        'ফাইল থেকে হ্যান্ড নোট তৈরি করতে সমস্যা হয়েছে।'
+      );
       setActivePaper(solved);
       setSavedPapers((prev) => [solved, ...prev.filter((p) => p.id !== solved.id)]);
       setViewMode('combined');

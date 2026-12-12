@@ -106,6 +106,8 @@ export interface GeneratedQuestionPaper {
   englishItems: EnglishSpecializedItem[];
 }
 
+export type DiagramQuestionType = 'cq' | 'short' | 'mcq';
+
 export interface GeneratePaperRequest {
   institutionName: string;
   examTitle: string;
@@ -121,6 +123,7 @@ export interface GeneratePaperRequest {
   englishFocus: EnglishFocusMode;
   englishTopics: string[];
   enableDiagrams: boolean;
+  diagramQuestionTypes: DiagramQuestionType[];
   enableEquations: boolean;
   customInstructions: string;
 }

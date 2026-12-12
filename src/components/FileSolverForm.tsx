@@ -32,6 +32,53 @@ function readFileAsBase64(file: File): Promise<string> {
   });
 }
 
+async function optimizeImageIfLarge(
+  file: File,
+  mime: string
+): Promise<{ dataBase64: string; mimeType: string }> {
+  const rawBase64 = await readFileAsBase64(file);
+  if (!mime.startsWith('image/') || file.size <= 1024 * 1024) {
+    return { dataBase64: rawBase64, mimeType: mime };
+  }
+
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const maxDim = 2000;
+        let { width, height } = img;
+        if (width > maxDim || height > maxDim) {
+          const scale = Math.min(maxDim / width, maxDim / height);
+          width = Math.round(width * scale);
+          height = Math.round(height * scale);
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve({ dataBase64: rawBase64, mimeType: mime });
+          return;
+        }
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, width, height);
+        ctx.drawImage(img, 0, 0, width, height);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.86);
+        const compressed = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+        if (compressed.length < rawBase64.length) {
+          resolve({ dataBase64: compressed, mimeType: 'image/jpeg' });
+        } else {
+          resolve({ dataBase64: rawBase64, mimeType: mime });
+        }
+      } catch {
+        resolve({ dataBase64: rawBase64, mimeType: mime });
+      }
+    };
+    img.onerror = () => resolve({ dataBase64: rawBase64, mimeType: mime });
+    img.src = `data:${mime};base64,${rawBase64}`;
+  });
+}
+
 export const FileSolverForm: React.FC<FileSolverFormProps> = ({
   onSolveFiles,
   isLoading,
@@ -81,16 +128,16 @@ export const FileSolverForm: React.FC<FileSolverFormProps> = ({
         continue;
       }
 
-      const dataBase64 = await readFileAsBase64(file);
-      const previewUrl = mime.startsWith('image/')
-        ? `data:${mime};base64,${dataBase64}`
+      const processed = await optimizeImageIfLarge(file, mime);
+      const previewUrl = processed.mimeType.startsWith('image/')
+        ? `data:${processed.mimeType};base64,${processed.dataBase64}`
         : undefined;
 
       added.push({
         name: file.name,
-        mimeType: mime,
+        mimeType: processed.mimeType,
         sizeBytes: file.size,
-        dataBase64,
+        dataBase64: processed.dataBase64,
         previewUrl,
       });
     }

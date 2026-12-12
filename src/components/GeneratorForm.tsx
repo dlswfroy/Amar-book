@@ -8,7 +8,7 @@ import {
   SUBJECT_PRESETS,
   detectSubjectCategory,
 } from '../data/curriculum';
-import type { EnglishFocusMode, GeneratePaperRequest } from '../types/question';
+import type { DiagramQuestionType, EnglishFocusMode, GeneratePaperRequest } from '../types/question';
 import { toBnDigits } from '../utils/bengali';
 
 interface GeneratorFormProps {
@@ -45,8 +45,13 @@ export const GeneratorForm: React.FC<GeneratorFormProps> = ({
     'Idioms & Phrases',
   ]);
 
-  // Science & Math special toggles
+  // Science, Math & Diagram special toggles
   const [enableDiagrams, setEnableDiagrams] = useState<boolean>(true);
+  const [diagramQuestionTypes, setDiagramQuestionTypes] = useState<DiagramQuestionType[]>([
+    'cq',
+    'short',
+    'mcq',
+  ]);
   const [enableEquations, setEnableEquations] = useState<boolean>(true);
 
   // Institutional header fields
@@ -108,6 +113,16 @@ export const GeneratorForm: React.FC<GeneratorFormProps> = ({
     );
   };
 
+  const toggleDiagramQuestionType = (type: DiagramQuestionType) => {
+    setDiagramQuestionTypes((prev) => {
+      if (prev.includes(type)) {
+        if (prev.length === 1) return prev; // keep at least one selected while enabled
+        return prev.filter((t) => t !== type);
+      }
+      return [...prev, type];
+    });
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     await onGenerate({
@@ -124,7 +139,8 @@ export const GeneratorForm: React.FC<GeneratorFormProps> = ({
       englishItemCount: isEnglish ? englishItemCount : 0,
       englishFocus,
       englishTopics,
-      enableDiagrams: isScience ? true : enableDiagrams,
+      enableDiagrams,
+      diagramQuestionTypes: enableDiagrams ? diagramQuestionTypes : [],
       enableEquations: isScience || isMath ? enableEquations : false,
       customInstructions,
     });
@@ -398,59 +414,86 @@ export const GeneratorForm: React.FC<GeneratorFormProps> = ({
         </div>
       )}
 
-      {/* Special Science & Math Diagram + Equation Options */}
-      {(isScience || isMath) && (
-        <div className="rounded-lg border border-sky-200 bg-sky-50/50 p-3.5 space-y-2.5">
-          <div className="flex items-center gap-1.5 text-xs font-bold text-sky-900">
-            <Compass className="w-4 h-4 text-sky-700" aria-hidden="true" />
-            <span>{isScience ? 'বিজ্ঞান ডায়াগ্রাম ও সমীকরণ সুবিধা' : 'গণিত সমীকরণ ও জ্যামিতিক ডায়াগ্রাম'}</span>
-          </div>
+      {/* Diagram & Equation Options */}
+      <div className="rounded-lg border border-sky-200 bg-sky-50/50 p-3.5 space-y-3">
+        <div className="flex items-center gap-1.5 text-xs font-bold text-sky-900">
+          <Compass className="w-4 h-4 text-sky-700" aria-hidden="true" />
+          <span>
+            {isScience
+              ? 'বিজ্ঞান ডায়াগ্রাম ও সমীকরণ সুবিধা'
+              : isMath
+                ? 'গণিত সমীকরণ ও জ্যামিতিক ডায়াগ্রাম'
+                : 'ডায়াগ্রাম / চিত্র ভিত্তিক প্রশ্ন'}
+          </span>
+        </div>
 
-          {isScience && (
-            <p className="text-xs text-sky-800 leading-relaxed">
-              বিজ্ঞান বিষয়ের নিয়ম অনুযায়ী ন্যূনতম <strong>৩০% প্রশ্নে</strong> (কমপক্ষে{' '}
-              <span className="font-mono-num font-semibold">{toBnDigits(minScienceDiagrams)}টি</span> প্রশ্নে)
-              স্বয়ংক্রিয়ভাবে লেবেলযুক্ত চিত্র/ডায়াগ্রাম যুক্ত হবে।
-            </p>
+        {isScience && enableDiagrams && (
+          <p className="text-xs text-sky-800 leading-relaxed">
+            বিজ্ঞান বিষয়ে চিত্র সক্রিয় থাকলে ন্যূনতম <strong>৩০% প্রশ্নে</strong> (কমপক্ষে{' '}
+            <span className="font-mono-num font-semibold">{toBnDigits(minScienceDiagrams)}টি</span> প্রশ্নে)
+            লেবেলযুক্ত চিত্র/ডায়াগ্রাম যুক্ত হবে।
+          </p>
+        )}
+
+        <div className="space-y-2.5 pt-0.5">
+          <label className="flex items-center justify-between gap-2 text-xs font-medium text-slate-800 cursor-pointer select-none">
+            <span>ডায়াগ্রাম / চিত্র ভিত্তিক প্রশ্ন তৈরি</span>
+            <input
+              type="checkbox"
+              checked={enableDiagrams}
+              onChange={(e) => setEnableDiagrams(e.target.checked)}
+              className="h-4 w-4 accent-emerald-600 rounded cursor-pointer"
+            />
+          </label>
+
+          {enableDiagrams && (
+            <div className="rounded-md border border-sky-200 bg-white p-2.5 space-y-2">
+              <p className="text-[11px] font-semibold text-slate-700">
+                কোন ধরনের প্রশ্নে চিত্র চান?
+              </p>
+              <div className="grid grid-cols-3 gap-1.5">
+                {[
+                  { id: 'cq' as const, label: 'সৃজনশীল' },
+                  { id: 'short' as const, label: 'সংক্ষিপ্ত' },
+                  { id: 'mcq' as const, label: 'বহুনির্বাচনী' },
+                ].map((opt) => {
+                  const checked = diagramQuestionTypes.includes(opt.id);
+                  return (
+                    <label
+                      key={opt.id}
+                      className={`flex items-center justify-center gap-1.5 rounded border px-2 py-1.5 text-[11px] font-medium cursor-pointer select-none transition-colors ${
+                        checked
+                          ? 'border-emerald-600 bg-emerald-50 text-emerald-900'
+                          : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-slate-300'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleDiagramQuestionType(opt.id)}
+                        className="h-3.5 w-3.5 accent-emerald-600 rounded cursor-pointer"
+                      />
+                      <span className="whitespace-nowrap">{opt.label}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
           )}
 
-          <div className="space-y-2 pt-0.5">
-            <label className="flex items-center justify-between gap-2 text-xs text-slate-800 cursor-pointer">
-              <span>ডায়াগ্রাম / চিত্র ভিত্তিক প্রশ্ন তৈরি</span>
-              <input
-                type="checkbox"
-                checked={isScience ? true : enableDiagrams}
-                disabled={isScience}
-                onChange={(e) => setEnableDiagrams(e.target.checked)}
-                className="h-4 w-4 accent-emerald-600 rounded"
-              />
-            </label>
-
-            <label className="flex items-center justify-between gap-2 text-xs text-slate-800 cursor-pointer">
+          {(isScience || isMath) && (
+            <label className="flex items-center justify-between gap-2 text-xs font-medium text-slate-800 cursor-pointer select-none">
               <span>গাণিতিক ও রাসায়নিক সমীকরণ (KaTeX)</span>
               <input
                 type="checkbox"
                 checked={enableEquations}
                 onChange={(e) => setEnableEquations(e.target.checked)}
-                className="h-4 w-4 accent-emerald-600 rounded"
+                className="h-4 w-4 accent-emerald-600 rounded cursor-pointer"
               />
             </label>
-          </div>
+          )}
         </div>
-      )}
-
-      {/* Optional General Subject Diagram/Equation toggle */}
-      {!isScience && !isMath && !isEnglish && (
-        <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-700">
-          <span>প্রয়োজনে চিত্র বা ছক ভিত্তিক প্রশ্ন যুক্ত করুন</span>
-          <input
-            type="checkbox"
-            checked={enableDiagrams}
-            onChange={(e) => setEnableDiagrams(e.target.checked)}
-            className="h-4 w-4 accent-emerald-600 rounded"
-          />
-        </div>
-      )}
+      </div>
 
       {/* Collapsible Institutional Info */}
       <div className="border-t border-slate-100 pt-2">
