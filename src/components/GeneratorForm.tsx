@@ -93,7 +93,6 @@ export const GeneratorForm: React.FC<GeneratorFormProps> = ({
   }, [selectedSubjectId, classLevel]);
 
   const totalQuestions = cqCount + shortCount + mcqCount + (isEnglish ? englishItemCount : 0);
-  const minScienceDiagrams = isScience && totalQuestions > 0 ? Math.ceil(totalQuestions * 0.3) : 0;
 
   const handleSubjectChange = (newId: string) => {
     setSelectedSubjectId(newId);
@@ -159,12 +158,6 @@ export const GeneratorForm: React.FC<GeneratorFormProps> = ({
       onSubmit={handleSubmit}
       className="bg-white border border-slate-200 rounded-xl p-5 space-y-5 shadow-xs"
     >
-      <div className="border-b border-slate-100 pb-3.5">
-        <h2 className="text-base font-bold text-slate-900">প্রশ্নপত্র ও হ্যান্ড নোট কনফিগারেশন</h2>
-        <p className="text-xs text-slate-500 mt-1">
-          জাতীয় শিক্ষাক্রম (NCTB) · সহজ ২০% · মধ্যমান ৩০% · কঠিন ৫০%
-        </p>
-      </div>
 
       {/* Class Level */}
       <div className="space-y-2">
@@ -434,14 +427,6 @@ export const GeneratorForm: React.FC<GeneratorFormProps> = ({
                 : 'ডায়াগ্রাম / চিত্র ভিত্তিক প্রশ্ন'}
           </span>
         </div>
-
-        {isScience && enableDiagrams && (
-          <p className="text-xs text-sky-800 leading-relaxed">
-            বিজ্ঞান বিষয়ে চিত্র সক্রিয় থাকলে ন্যূনতম <strong>৩০% প্রশ্নে</strong> (কমপক্ষে{' '}
-            <span className="font-mono-num font-semibold">{toBnDigits(minScienceDiagrams)}টি</span> প্রশ্নে)
-            লেবেলযুক্ত চিত্র/ডায়াগ্রাম যুক্ত হবে।
-          </p>
-        )}
 
         <div className="space-y-2.5 pt-0.5">
           <label className="flex items-center justify-between gap-2 text-xs font-medium text-slate-800 cursor-pointer select-none">

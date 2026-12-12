@@ -484,22 +484,7 @@ export async function downloadQuestionPaperPdf(
   paginator.ctx.moveTo(MARGIN_X, paginator.y);
   paginator.ctx.lineTo(PAGE_W - MARGIN_X, paginator.y);
   paginator.ctx.stroke();
-  paginator.y += 16;
-
-  // Curriculum & difficulty summary line
-  paginator.drawTextLines(
-    `কাঠিন্য বিন্যাস: সহজ ${toBnDigits(paper.summary.easyPercent)}% · মধ্যমান ${toBnDigits(paper.summary.mediumPercent)}% · কঠিন ${toBnDigits(paper.summary.hardPercent)}%${
-      paper.isScience || paper.summary.diagramCount > 0
-        ? `   |   চিত্রযুক্ত প্রশ্ন: ${toBnDigits(paper.summary.diagramCount)}টি (${toBnDigits(paper.summary.diagramPercent)}%)`
-        : ''
-    }`,
-    {
-      fontSize: 16,
-      color: '#475569',
-      lineHeight: 24,
-    }
-  );
-  paginator.y += 8;
+  paginator.y += 12;
 
   // Creative Questions
   if (paper.cqQuestions.length > 0) {

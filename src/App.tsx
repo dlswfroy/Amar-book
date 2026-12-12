@@ -10,7 +10,6 @@ import {
   LogOut,
   RefreshCw,
   ShieldCheck,
-  Sparkles,
   X,
 } from 'lucide-react';
 import { AdminDashboardView } from './components/AdminDashboardView';
@@ -679,45 +678,26 @@ export default function App() {
                   onResetPaper={() => setActivePaper(null)}
                 />
               ) : (
-                <div className="rounded-xl border-2 border-dashed border-slate-300 bg-white p-8 sm:p-14 text-center space-y-4">
-                  <div className="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center mx-auto">
-                    <BookOpenCheck className="w-6 h-6" aria-hidden="true" />
+                <div className="rounded-xl border-2 border-dashed border-slate-200 bg-white p-8 sm:p-14 text-center space-y-4">
+                  <div className="w-11 h-11 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center mx-auto">
+                    <BookOpenCheck className="w-5 h-5" aria-hidden="true" />
                   </div>
-                  <div className="max-w-md mx-auto space-y-2">
-                    <h2 className="text-lg font-bold text-slate-900">
-                      স্বাগতম, {userFirstName} — আপনার ফ্রেস পাতা প্রস্তুত
-                    </h2>
-                    <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                      {canUseGenerate && canUseUpload
-                        ? 'নতুন প্রশ্ন ও হ্যান্ড নোট তৈরি করতে অথবা PDF/ছবি আপলোড করে সমাধান পেতে বাম পাশের ফর্ম ব্যবহার করুন। আপনার তৈরি প্রতিটি সেট শুধু আপনার নিজের অ্যাকাউন্টেই সংরক্ষিত থাকবে।'
-                        : canUseGenerate
-                          ? 'নতুন প্রশ্ন ও হ্যান্ড নোট তৈরি করতে বাম পাশের ফর্ম ব্যবহার করুন। আপনার তৈরি প্রতিটি সেট শুধু আপনার নিজের অ্যাকাউন্টেই সংরক্ষিত থাকবে।'
-                          : 'PDF বা বইয়ের ছবি আপলোড করে সহজ সরল হ্যান্ড নোট সমাধান পেতে বাম পাশের ফর্ম ব্যবহার করুন। আপনার তৈরি প্রতিটি সেট শুধু আপনার নিজের অ্যাকাউন্টেই সংরক্ষিত থাকবে।'}
-                    </p>
-                  </div>
+                  <p className="text-sm font-medium text-slate-600">
+                    তৈরি করা প্রশ্ন বা সমাধান এখানে দেখা যাবে
+                  </p>
 
-                  <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
-                    {canUseGenerate && effectiveDeckMode === 'upload' && (
-                      <button
-                        type="button"
-                        onClick={() => setDeckMode('generate')}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-800 cursor-pointer"
-                      >
-                        <Sparkles className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
-                        <span>নতুন প্রশ্ন তৈরি ফর্ম দেখুন</span>
-                      </button>
-                    )}
-                    {savedPapers.length > 0 && (
+                  {savedPapers.length > 0 && (
+                    <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
                       <button
                         type="button"
                         onClick={() => handleTabSwitch('saved')}
                         className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-4 py-2 text-xs font-semibold text-white cursor-pointer"
                       >
                         <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>আমার সংরক্ষিত সেট দেখুন ({toBnDigits(savedPapers.length)}টি)</span>
+                        <span>আমার সংরক্ষিত সেট ({toBnDigits(savedPapers.length)}টি)</span>
                       </button>
-                    )}
-                  </div>
+                    </div>
+                  )}
                 </div>
               )}
             </section>

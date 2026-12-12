@@ -186,14 +186,6 @@ export const FileSolverForm: React.FC<FileSolverFormProps> = ({
       onSubmit={handleSubmit}
       className="bg-white border border-slate-200 rounded-xl p-5 space-y-4 shadow-xs"
     >
-      <div className="border-b border-slate-100 pb-3.5">
-        <h2 className="text-base font-bold text-slate-900">
-          ফাইল থেকে এআই হ্যান্ড নোট ও সমাধান
-        </h2>
-        <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-          যেকোনো PDF, JPG বা PNG প্রশ্নপত্র, বইয়ের পাতা বা অঙ্কের ছবি আপলোড করুন — এআই সহজ সরল হ্যান্ড নোট আকারে সমাধান তৈরি করে দেবে।
-        </p>
-      </div>
 
       {/* Dropzone */}
       <div>
