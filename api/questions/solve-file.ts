@@ -513,7 +513,7 @@ ${customInstructions ? `- ব্যবহারকারীর অতিরি�
         return {
           id: `file-eng-${idx + 1}-${Date.now()}`,
           number: idx + 1,
-          category: item.category === 'Vocabulary' ? 'Vocabulary' : 'Grammar',
+          category: String(item.category || 'Grammar').trim() || 'Grammar',
           subType: String(item.subType || 'Grammar Practice'),
           difficulty,
           marks: Number(item.marks || 1),

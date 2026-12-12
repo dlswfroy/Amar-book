@@ -20,6 +20,7 @@ import { PaperPreview } from './components/PaperPreview';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { SavedPapersView } from './components/SavedPapersView';
 import { useAuth } from './contexts/AuthContext';
+import { detectPaperPattern } from './data/curriculum';
 import { deleteUserPaper, fetchUserPapers, saveUserPaper } from './firebase';
 import type {
   GeneratePaperRequest,
@@ -374,10 +375,21 @@ export default function App() {
       return;
     }
 
-    const subjLower = req.subject.toLowerCase();
-    const isEnglishSubject = subjLower.includes('ইংরেজি') || subjLower.includes('english');
-    const effectiveEnglish = isEnglishSubject ? req.englishItemCount : 0;
-    const totalRequested = req.cqCount + req.shortCount + req.mcqCount + effectiveEnglish;
+    const paperPattern = detectPaperPattern(req.subject);
+    const allowsCq = paperPattern === 'standard' || paperPattern === 'bangla_1st';
+    const usesSpecialItems =
+      paperPattern === 'bangla_2nd' ||
+      paperPattern === 'english_1st' ||
+      paperPattern === 'english_2nd';
+
+    const effectiveCq = allowsCq ? req.cqCount : 0;
+    const effectiveSpecial = usesSpecialItems ? req.englishItemCount : 0;
+    const normalizedReq: GeneratePaperRequest = {
+      ...req,
+      cqCount: effectiveCq,
+      englishItemCount: effectiveSpecial,
+    };
+    const totalRequested = effectiveCq + req.shortCount + req.mcqCount + effectiveSpecial;
 
     setIsLoading(true);
     setErrorMessage(null);
@@ -385,16 +397,16 @@ export default function App() {
 
     try {
       const isSingleFastBatch =
-        req.cqCount <= 8 &&
+        effectiveCq <= 8 &&
         req.shortCount <= 20 &&
         req.mcqCount <= 25 &&
-        effectiveEnglish <= 20 &&
+        effectiveSpecial <= 20 &&
         totalRequested <= 25;
 
       if (isSingleFastBatch) {
         const generated = await postJsonApi<GeneratedQuestionPaper>(
           '/api/questions/generate',
-          req,
+          normalizedReq,
           'প্রশ্ন তৈরি করতে সমস্যা হয়েছে।'
         );
         await persistPaper(generated);
@@ -409,7 +421,7 @@ export default function App() {
         englishItemCount: number;
       };
       const batches: BatchCounts[] = [];
-      for (const c of splitBatchCounts(req.cqCount, 8)) {
+      for (const c of splitBatchCounts(effectiveCq, 8)) {
         batches.push({ cqCount: c, shortCount: 0, mcqCount: 0, englishItemCount: 0 });
       }
       for (const s of splitBatchCounts(req.shortCount, 20)) {
@@ -418,7 +430,7 @@ export default function App() {
       for (const m of splitBatchCounts(req.mcqCount, 25)) {
         batches.push({ cqCount: 0, shortCount: 0, mcqCount: m, englishItemCount: 0 });
       }
-      for (const e of splitBatchCounts(effectiveEnglish, 20)) {
+      for (const e of splitBatchCounts(effectiveSpecial, 20)) {
         batches.push({ cqCount: 0, shortCount: 0, mcqCount: 0, englishItemCount: e });
       }
 
@@ -499,7 +511,7 @@ export default function App() {
           const batchPaper = await postJsonApi<GeneratedQuestionPaper>(
             '/api/questions/generate',
             {
-              ...req,
+              ...normalizedReq,
               cqCount: batch.cqCount,
               shortCount: batch.shortCount,
               mcqCount: batch.mcqCount,

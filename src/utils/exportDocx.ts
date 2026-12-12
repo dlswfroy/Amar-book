@@ -9,6 +9,7 @@ import {
   ShadingType,
   TextRun,
 } from 'docx';
+import { detectPaperPattern } from '../data/curriculum';
 import type { GeneratedQuestionPaper, HandNoteAnswer, QuestionViewMode } from '../types/question';
 import { toBnDigits } from './bengali';
 import { cleanLatexToUnicode, formatStepLines } from './mathFormat';
@@ -163,6 +164,38 @@ export async function downloadQuestionPaperDocx(
 ): Promise<void> {
   const showQuestions = mode === 'paper' || mode === 'combined';
   const showAnswers = mode === 'handnote' || mode === 'combined';
+  const paperPattern = detectPaperPattern(paper.subject);
+  const isBangla2nd = paperPattern === 'bangla_2nd';
+  const isEnglish1st = paperPattern === 'english_1st';
+  const isEnglish2nd = paperPattern === 'english_2nd';
+
+  const shortHeading = isBangla2nd
+    ? 'ব্যাকরণ সংক্ষিপ্ত ও প্রয়োগমূলক প্রশ্ন'
+    : isEnglish1st
+      ? 'Reading Test: Open-Ended Questions (Q&A)'
+      : isEnglish2nd
+        ? 'Grammar Short Practice'
+        : paper.cqQuestions.length > 0
+          ? 'খ বিভাগ: সংক্ষিপ্ত প্রশ্ন (Short Questions)'
+          : 'সংক্ষিপ্ত প্রশ্ন (Short Questions)';
+
+  const mcqHeading = isBangla2nd
+    ? 'ব্যাকরণ বহুনির্বাচনী প্রশ্ন (MCQ)'
+    : isEnglish1st
+      ? 'Reading Test: Multiple Choice Questions (MCQ)'
+      : isEnglish2nd
+        ? 'Grammar MCQ'
+        : paper.cqQuestions.length > 0
+          ? 'গ বিভাগ: বহুনির্বাচনী প্রশ্ন (MCQ)'
+          : 'বহুনির্বাচনী প্রশ্ন (MCQ)';
+
+  const specialHeading = isBangla2nd
+    ? 'নির্মিতি ও রচনামূলক অংশ'
+    : isEnglish1st
+      ? 'English 1st Paper: Reading & Writing Test'
+      : isEnglish2nd
+        ? 'English 2nd Paper: Grammar & Composition'
+        : 'ইংরেজি বিশেষ অংশ: Grammar & Vocabulary';
 
   const children: Paragraph[] = [
     new Paragraph({
@@ -353,7 +386,7 @@ export async function downloadQuestionPaperDocx(
         spacing: { before: 220, after: 100 },
         children: [
           new TextRun({
-            text: 'খ বিভাগ: সংক্ষিপ্ত প্রশ্ন (Short Questions)',
+            text: shortHeading,
             bold: true,
             size: 25,
             color: '0F172A',
@@ -418,7 +451,7 @@ export async function downloadQuestionPaperDocx(
         spacing: { before: 220, after: 100 },
         children: [
           new TextRun({
-            text: 'গ বিভাগ: বহুনির্বাচনী প্রশ্ন (MCQ)',
+            text: mcqHeading,
             bold: true,
             size: 25,
             color: '0F172A',
@@ -504,7 +537,7 @@ export async function downloadQuestionPaperDocx(
     }
   }
 
-  // English Grammar & Vocabulary
+  // Specialized Syllabus Items (Bangla 2nd Nirmiti / English 1st & 2nd)
   if (paper.englishItems.length > 0) {
     children.push(
       new Paragraph({
@@ -512,7 +545,7 @@ export async function downloadQuestionPaperDocx(
         spacing: { before: 220, after: 100 },
         children: [
           new TextRun({
-            text: 'ইংরেজি বিশেষ অংশ: Grammar & Vocabulary',
+            text: specialHeading,
             bold: true,
             size: 25,
             color: '0F172A',
@@ -527,7 +560,7 @@ export async function downloadQuestionPaperDocx(
           spacing: { before: 100, after: 30 },
           children: [
             new TextRun({
-              text: `${item.number}. [${item.category} · ${item.subType}] `,
+              text: `${isBangla2nd ? toBnDigits(item.number) : item.number}. [${item.category} · ${item.subType}] `,
               bold: true,
               size: 20,
               color: '334155',
@@ -539,7 +572,7 @@ export async function downloadQuestionPaperDocx(
               color: '475569',
             }),
             new TextRun({
-              text: `  [${item.marks}]`,
+              text: `  [${isBangla2nd ? toBnDigits(item.marks) : item.marks}]`,
               bold: true,
               size: 19,
             }),
@@ -581,7 +614,7 @@ export async function downloadQuestionPaperDocx(
             indent: { left: 240 },
             children: [
               new TextRun({
-                text: `Answer: ${item.correctAnswer}`,
+                text: isBangla2nd ? `মূল উত্তর: ${item.correctAnswer}` : `Answer: ${item.correctAnswer}`,
                 bold: true,
                 color: '059669',
                 size: 20,

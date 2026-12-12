@@ -26,22 +26,69 @@ function getAiClient(): GoogleGenAI {
   });
 }
 
-function detectCategory(subject: string): { isScience: boolean; isMath: boolean; isEnglish: boolean } {
+type PaperPatternType = 'standard' | 'bangla_1st' | 'bangla_2nd' | 'english_1st' | 'english_2nd';
+
+function detectPaperPattern(subject: string): PaperPatternType {
   const s = subject.toLowerCase();
-  const isEnglish = s.includes('ইংরেজি') || s.includes('english');
+  if (
+    s.includes('বাংলা ২য়') ||
+    s.includes('বাংলা দ্বিতীয়') ||
+    s.includes('ব্যাকরণ ও নির্মিতি') ||
+    s.includes('bangla 2nd')
+  ) {
+    return 'bangla_2nd';
+  }
+  if (
+    s.includes('বাংলা ১ম') ||
+    s.includes('বাংলা প্রথম') ||
+    s.includes('বাংলা সাহিত্য') ||
+    s.includes('bangla 1st')
+  ) {
+    return 'bangla_1st';
+  }
+  if (
+    s.includes('ইংরেজি ১ম') ||
+    s.includes('ইংরেজি প্রথম') ||
+    s.includes('english 1st') ||
+    s.includes('english for today')
+  ) {
+    return 'english_1st';
+  }
+  if (
+    s.includes('ইংরেজি ২য়') ||
+    s.includes('ইংরেজি দ্বিতীয়') ||
+    s.includes('english 2nd') ||
+    s.includes('ইংরেজি') ||
+    s.includes('english')
+  ) {
+    return 'english_2nd';
+  }
+  return 'standard';
+}
+
+function detectCategory(subject: string): {
+  isScience: boolean;
+  isMath: boolean;
+  isEnglish: boolean;
+  paperPattern: PaperPatternType;
+} {
+  const paperPattern = detectPaperPattern(subject);
+  const s = subject.toLowerCase();
+  const isEnglish = paperPattern === 'english_1st' || paperPattern === 'english_2nd';
   const isMath = s.includes('গণিত') || s.includes('math') || s.includes('জ্যামিতি') || s.includes('বীজগণিত');
   const isScience =
     s.includes('বিজ্ঞান') ||
     s.includes('পদার্থ') ||
     s.includes('রসায়ন') ||
     s.includes('জীব') ||
+    s.includes('কৃষি') ||
     s.includes('physics') ||
     s.includes('chemistry') ||
     s.includes('biology') ||
     s.includes('science') ||
     s.includes('ict') ||
     s.includes('প্রযুক্তি');
-  return { isScience, isMath, isEnglish };
+  return { isScience, isMath, isEnglish, paperPattern };
 }
 
 function calculateDifficultySplit(total: number): { easy: number; medium: number; hard: number } {
@@ -423,22 +470,32 @@ export async function generateQuestionPaper(rawBody: unknown) {
   const setCode = String(body.setCode || 'সেট - ক').trim();
   const duration = String(body.duration || '২ ঘণ্টা ৩০ মিনিট').trim();
 
-  const cqCount = Math.max(0, Math.min(100, Number(body.cqCount ?? 2)));
+  const { isScience, isMath, isEnglish, paperPattern } = detectCategory(subject);
+  const allowsCq = paperPattern === 'standard' || paperPattern === 'bangla_1st';
+  const isBangla2nd = paperPattern === 'bangla_2nd';
+  const isEnglish1st = paperPattern === 'english_1st';
+  const isEnglish2nd = paperPattern === 'english_2nd';
+  const usesSpecialItems = isBangla2nd || isEnglish1st || isEnglish2nd;
+
+  const cqCount = allowsCq ? Math.max(0, Math.min(100, Number(body.cqCount ?? 2))) : 0;
   const shortCount = Math.max(0, Math.min(100, Number(body.shortCount ?? 3)));
   const mcqCount = Math.max(0, Math.min(100, Number(body.mcqCount ?? 5)));
   const englishItemCount = Math.max(0, Math.min(100, Number(body.englishItemCount ?? 0)));
 
-  const { isScience, isMath, isEnglish } = detectCategory(subject);
   const enableDiagrams =
     body.enableDiagrams === undefined ? isScience : Boolean(body.enableDiagrams);
   const rawDiagramTypes = Array.isArray(body.diagramQuestionTypes)
     ? body.diagramQuestionTypes.map(String)
-    : ['cq', 'short', 'mcq'];
+    : allowsCq
+      ? ['cq', 'short', 'mcq']
+      : ['short', 'mcq'];
   const allowedDiagramTypes = new Set(
-    rawDiagramTypes.filter((t: string) => t === 'cq' || t === 'short' || t === 'mcq')
+    rawDiagramTypes.filter(
+      (t: string) => (allowsCq && t === 'cq') || t === 'short' || t === 'mcq'
+    )
   );
   if (enableDiagrams && allowedDiagramTypes.size === 0) {
-    allowedDiagramTypes.add('cq');
+    if (allowsCq) allowedDiagramTypes.add('cq');
     allowedDiagramTypes.add('short');
     allowedDiagramTypes.add('mcq');
   }
@@ -449,7 +506,7 @@ export async function generateQuestionPaper(rawBody: unknown) {
   const englishTopics: string[] = Array.isArray(body.englishTopics) ? body.englishTopics : [];
   const customInstructions = String(body.customInstructions || '').trim();
 
-  const effectiveEnglishItems = isEnglish ? englishItemCount : 0;
+  const effectiveEnglishItems = usesSpecialItems ? englishItemCount : 0;
   const totalQuestions = cqCount + shortCount + mcqCount + effectiveEnglishItems;
 
   if (totalQuestions <= 0) {
@@ -497,10 +554,33 @@ export async function generateQuestionPaper(rawBody: unknown) {
 
   const totalChunks = chunks.length;
 
-  const systemInstruction = `তুমি বাংলাদেশের জাতীয় শিক্ষাক্রম ও পাঠ্যপুস্তক বোর্ড (NCTB) অনুমোদিত একজন অভিজ্ঞ পাঠ্যক্রম বিশেষজ্ঞ, সৃজনশীল প্রশ্নপ্রণেতা ও জনপ্রিয় হ্যান্ড-নোট লেখক।
+  const syllabusStructureRule = isBangla2nd
+    ? `৫. বাংলা ২য় পত্রের সিলেবাস কাঠামো (সৃজনশীল হয় না):
+   - cqQuestions অবশ্যই খালি অ্যারে [] রাখবে (কোনো সৃজনশীল প্রশ্ন বা উদ্দীপক তৈরি করবে না)।
+   - shortQuestions: ব্যাকরণিক সংক্ষিপ্ত ও প্রয়োগমূলক প্রশ্ন (যেমন: সন্ধি বিচ্ছেদ, ব্যাসবাক্যসহ সমাস নির্ণয়, কারক ও বিভক্তি, প্রত্যয়, বাক্য/বাচ্য রূপান্তর, এক কথায় প্রকাশ, বাগধারা, বানান শুদ্ধি)।
+   - mcqQuestions: বোর্ড মানের ব্যাকরণ বহুনির্বাচনী (MCQ) প্রশ্ন (ক, খ, গ, ঘ বিকল্পসহ)।
+   - englishItems: বাংলা ২য় পত্রের নির্মিতি ও রচনামূলক প্রশ্ন (যেমন: অনুচ্ছেদ রচনা, সারাংশ/সারমর্ম, ভাবসম্প্রসারণ, ব্যক্তিগত পত্র/আবেদনপত্র/মানপত্র, প্রতিবেদন প্রণয়ন, প্রবন্ধ/রচনা)। category ফিল্ডে 'নির্মিতি' বা 'ব্যাকরণ' লিখবে, subType-এ আইটেমের ধরন লিখবে, instruction ও promptText শুদ্ধ বাংলায় লিখবে, correctAnswer-এ মূল শিরোনাম/সারসংক্ষেপ ও handNote-এ পূর্ণাঙ্গ নমুনা উত্তর শুদ্ধ বাংলায় দেবে।`
+    : isEnglish1st
+      ? `৫. ইংরেজি ১ম পত্রের (English For Today) সিলেবাস কাঠামো (সৃজনশীল হয় না):
+   - cqQuestions অবশ্যই খালি অ্যারে [] রাখবে (ইংরেজি ১ম পত্রে সৃজনশীল হয় না)।
+   - mcqQuestions: Seen/Reading Passage ভিত্তিক MCQ (প্রশ্ন ও ৪টি option সম্পূর্ণ ইংরেজিতে লিখবে; option.label 'ক','খ','গ','ঘ' ও correctLabel 'ক'/'খ'/'গ'/'ঘ' রাখবে)।
+   - shortQuestions: Reading Passage ভিত্তিক Open-Ended Short Questions (প্রশ্ন ইংরেজিতে; handNote-এ সহজ ইংরেজি উত্তর + বাংলা বুঝিয়ে দেওয়ার নোট)।
+   - englishItems: NCTB English 1st Paper Reading & Writing Test আইটেম (যেমন: Seen/Unseen Passage + Information Transfer, Gap Filling without Clues, Matching Column, Summarizing, Paragraph Writing, Completing a Story, Email/Letter, Dialogue, Describing Graph/Chart)। category ফিল্ডে 'Reading' অথবা 'Writing' লিখবে, instruction ও promptText ইংরেজিতে লিখবে, এবং handNote-এ বাংলা+ইংরেজি সহজ নমুনা উত্তর ও টিপস দেবে।`
+      : isEnglish2nd
+        ? `৫. ইংরেজি ২য় পত্রের (Grammar & Composition) সিলেবাস কাঠামো (সৃজনশীল হয় না):
+   - cqQuestions অবশ্যই খালি অ্যারে [] রাখবে (ইংরেজি ২য় পত্রে সৃজনশীল হয় না)।
+   - englishItems: NCTB English 2nd Paper Grammar ও Composition আইটেম (Part A: Gap Filling with/without Clues, Substitution Table, Right Form of Verbs, Narrative Style, Changing Sentences, Completing Sentences, Suffix-Prefix, Tag Questions, Connectors, Punctuation; Part B: CV with Cover Letter, Formal Letter/Email/Application, Paragraph, Composition)। category ফিল্ডে 'Grammar' বা 'Composition' লিখবে, প্রশ্ন ও correctAnswer ইংরেজিতে এবং handNote বাংলা+ইংরেজি নিয়ম ও নমুনা উত্তরসহ দেবে।
+   - shortQuestions ও mcqQuestions (সংখ্যা > ০ হলে): Grammar অনুশীলনের প্রশ্ন সম্পূর্ণ ইংরেজিতে দেবে।`
+        : paperPattern === 'bangla_1st'
+          ? `৫. বাংলা ১ম পত্রের সিলেবাস কাঠামো:
+   - সৃজনশীল প্রশ্ন (cqQuestions): নির্বাচিত গদ্য/কবিতা/সহপাঠের মূলভাব ও শিখনফলের সাথে সামঞ্জস্যপূর্ণ মৌলিক উদ্দীপক (stem) এবং ক (১), খ (২), গ (৩), ঘ (৪) — ৪টি উপ-প্রশ্ন শুদ্ধ বাংলায় তৈরি করবে।
+   - shortQuestions ও mcqQuestions: নির্বাচিত পাঠ্যবইয়ের গদ্য/কবিতা/সহপাঠ থেকে মানসম্মত সংক্ষিপ্ত ও বহুনির্বাচনী প্রশ্ন তৈরি করবে।`
+          : `৫. সৃজনশীল প্রশ্ন (CQ): প্রতিটি সৃজনশীল প্রশ্নে একটি মৌলিক উদ্দীপক (stem) এবং ক (১), খ (২), গ (৩), ঘ (৪) — ৪টি উপ-প্রশ্ন থাকবে।`;
+
+  const systemInstruction = `তুমি বাংলাদেশের জাতীয় শিক্ষাক্রম ও পাঠ্যপুস্তক বোর্ড (NCTB) অনুমোদিত একজন অভিজ্ঞ পাঠ্যক্রম বিশেষজ্ঞ, প্রশ্নপ্রণেতা ও জনপ্রিয় হ্যান্ড-নোট লেখক।
 
 তোমার আবশ্যিক নীতিমালা:
-১. জাতীয় শিক্ষাক্রম (NCTB): প্রতিটি প্রশ্ন অবশ্যই বাংলাদেশের সংশ্লিষ্ট শ্রেণি ও বিষয়ের জাতীয় শিক্ষাক্রমের শিখনফল ও মানদণ্ড অনুসারে হতে হবে।
+১. জাতীয় শিক্ষাক্রম (NCTB): প্রতিটি প্রশ্ন অবশ্যই বাংলাদেশের সংশ্লিষ্ট শ্রেণি, পত্র ও বিষয়ের জাতীয় শিক্ষাক্রমের শিখনফল ও প্রশ্নের কাঠামো অনুসারে হতে হবে।
 ২. হ্যান্ড নোট আকারে উত্তর: প্রতিটি প্রশ্নের উত্তর (handNote) সহজ, সরল, প্রাঞ্জল ও স্পষ্ট ভাষায় লিখবে—coreIdea, explanation, bulletPoints ও প্রয়োজনীয় memoryTip থাকবে।
    ${
      compactMode
@@ -518,12 +598,12 @@ export async function generateQuestionPaper(rawBody: unknown) {
       ? `গণিত ও বিজ্ঞানের সূত্র ও সমীকরণ $...$ LaTeX ফরম্যাটে লিখবে।`
       : `গাণিতিক চিহ্ন স্পষ্টভাবে লিখবে।`
   }
-৫. সৃজনশীল প্রশ্ন (CQ): প্রতিটি সৃজনশীল প্রশ্নে একটি মৌলিক উদ্দীপক (stem) এবং ক (১), খ (২), গ (৩), ঘ (৪) — ৪টি উপ-প্রশ্ন থাকবে।
+${syllabusStructureRule}
 ৬. বহুনির্বাচনী (MCQ): ক, খ, গ, ঘ ৪টি বিকল্প, সঠিক উত্তর (correctLabel) এবং হ্যান্ড নোটে সংক্ষিপ্ত ব্যাখ্যা থাকবে।
-৭. ইংরেজি বিশেষ ফিচার: ${
+৭. ভাষা নীতি: ${
     isEnglish
-      ? `প্রশ্ন ইংরেজিতে ও handNote বাংলা+ইংরেজির মিশ্রণে লিখবে।`
-      : `সব প্রশ্ন ও উত্তর শুদ্ধ বাংলায় তৈরি করবে।`
+      ? `ইংরেজি পত্রের প্রশ্ন, বিকল্প ও সঠিক উত্তর নির্ভুল ইংরেজিতে এবং handNote শিক্ষার্থীদের সহজে বোঝার জন্য বাংলা+ইংরেজির মিশ্রণে লিখবে।`
+      : `সব প্রশ্ন ও উত্তর সম্পূর্ণ শুদ্ধ বাংলায় তৈরি করবে।`
   }`;
 
   const chunkOutputs = await runPool(chunks, 10, async (chunk, cIdx) => {
@@ -547,22 +627,27 @@ export async function generateQuestionPaper(rawBody: unknown) {
           }অংশ ${cIdx + 1}/${totalChunks})। অধ্যায়ের ভিন্ন ভিন্ন টপিক, উদাহরণ ও দৃষ্টিকোণ থেকে সম্পূর্ণ নতুন ও মৌলিক প্রশ্ন তৈরি করো যাতে কোনো প্রশ্নের পুনরাবৃত্তি না হয়।`
         : '';
 
+    const specialItemsPromptLine =
+      usesSpecialItems && chunk.englishItemCount > 0
+        ? isBangla2nd
+          ? `* নির্মিতি ও ব্যাকরণ প্রয়োগমূলক আইটেম (englishItems): ঠিক ${chunk.englishItemCount}টি (ফোকাস: ${englishFocus}, টপিক: ${englishTopics.length > 0 ? englishTopics.join(', ') : 'অনুচ্ছেদ, সারাংশ/সারমর্ম, ভাবসম্প্রসারণ, পত্র, প্রতিবেদন, রচনা'})`
+          : isEnglish1st
+            ? `* ইংরেজি ১ম পত্র Reading ও Writing আইটেম (englishItems): ঠিক ${chunk.englishItemCount}টি (ফোকাস: ${englishFocus}, টপিক: ${englishTopics.length > 0 ? englishTopics.join(', ') : 'Seen/Unseen Passage, Gap Filling, Matching, Summarizing, Paragraph, Story, Email/Letter, Dialogue'})`
+            : `* ইংরেজি ২য় পত্র Grammar ও Composition আইটেম (englishItems): ঠিক ${chunk.englishItemCount}টি (ফোকাস: ${englishFocus}, টপিক: ${englishTopics.length > 0 ? englishTopics.join(', ') : 'Gap Filling, Right Form of Verbs, Narration, Changing Sentences, Tag Questions, CV/Letter/Paragraph'})`
+        : '* englishItems: খালি অ্যারে [] রাখো।';
+
     const userPrompt = `নিচের বিবরণ অনুযায়ী প্রশ্নপত্র ও হ্যান্ড-নোট তৈরি করো:
 
 - শ্রেণি: ${classLevel}
-- বিষয়: ${subject}
+- বিষয় / পত্র: ${subject}
 - অধ্যায় / টপিক: ${chapter}
 - প্রশ্ন সেট: ${setCode}
 - পরীক্ষার নাম: ${examTitle}
 - ঠিক যতগুলো প্রশ্ন তৈরি করতে হবে:
-  * সৃজনশীল প্রশ্ন (cqQuestions): ঠিক ${chunk.cqCount}টি
+  * সৃজনশীল প্রশ্ন (cqQuestions): ঠিক ${chunk.cqCount}টি${!allowsCq ? ' (এই বিষয়ে সৃজনশীল হয় না, তাই অবশ্যই খালি [] রাখবে)' : ''}
   * সংক্ষিপ্ত প্রশ্ন (shortQuestions): ঠিক ${chunk.shortCount}টি
   * বহুনির্বাচনী প্রশ্ন (mcqQuestions): ঠিক ${chunk.mcqCount}টি
-  ${
-    isEnglish && chunk.englishItemCount > 0
-      ? `* ইংরেজি Grammar & Vocabulary (englishItems): ঠিক ${chunk.englishItemCount}টি (ফোকাস: ${englishFocus}, টপিক: ${englishTopics.length > 0 ? englishTopics.join(', ') : 'Grammar & Vocabulary'})`
-      : '* englishItems: খালি অ্যারে [] রাখো।'
-  }
+  ${specialItemsPromptLine}
 - কাঠিন্য বণ্টন: সহজ ${chunkSplit.easy}টি, মধ্যমান ${chunkSplit.medium}টি, কঠিন ${chunkSplit.hard}টি।
 ${
   chunkMinDiagrams > 0
@@ -687,7 +772,13 @@ ${
       });
     }
 
-    if (isEnglish) {
+    if (usesSpecialItems) {
+      const defaultCategory = isBangla2nd ? 'নির্মিতি' : isEnglish1st ? 'Reading' : 'Grammar';
+      const defaultSubType = isBangla2nd
+        ? 'নির্মিতি ও প্রয়োগ'
+        : isEnglish1st
+          ? 'Reading / Writing'
+          : 'Grammar Practice';
       const engs = (Array.isArray(parsed?.englishItems) ? parsed.englishItems : []).slice(
         0,
         chunk.englishItemCount
@@ -698,10 +789,10 @@ ${
         englishItems.push({
           id: `eng-${idx + 1}-${nowTs}-${Math.random().toString(36).slice(2, 6)}`,
           number: idx + 1,
-          category: item.category === 'Vocabulary' ? 'Vocabulary' : 'Grammar',
-          subType: String(item.subType || 'Grammar Practice'),
+          category: String(item.category || defaultCategory).trim() || defaultCategory,
+          subType: String(item.subType || defaultSubType),
           difficulty,
-          marks: Number(item.marks || 1),
+          marks: Number(item.marks || (isBangla2nd ? 5 : 1)),
           instruction: cleanHandNoteText(item.instruction),
           promptText: cleanHandNoteText(item.promptText),
           options: Array.isArray(item.options) ? item.options.map(cleanHandNoteText) : undefined,
@@ -936,7 +1027,7 @@ ${customInstructions ? `- ব্যবহারকারীর অতিরি�
       return {
         id: `file-eng-${idx + 1}-${Date.now()}`,
         number: idx + 1,
-        category: item.category === 'Vocabulary' ? 'Vocabulary' : 'Grammar',
+        category: String(item.category || 'Grammar').trim() || 'Grammar',
         subType: String(item.subType || 'Grammar Practice'),
         difficulty,
         marks: Number(item.marks || 1),

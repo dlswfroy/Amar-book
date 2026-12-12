@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Download, FileDown, FilePlus2, FileText, Loader2 } from 'lucide-react';
+import { detectPaperPattern } from '../data/curriculum';
 import type { GeneratedQuestionPaper, QuestionViewMode } from '../types/question';
 import { toBnDigits } from '../utils/bengali';
 import { downloadQuestionPaperDocx } from '../utils/exportDocx';
@@ -28,6 +29,38 @@ export const PaperPreview: React.FC<PaperPreviewProps> = ({
 
   const showQuestions = viewMode === 'paper' || viewMode === 'combined';
   const showAnswers = viewMode === 'handnote' || viewMode === 'combined';
+  const paperPattern = detectPaperPattern(paper.subject);
+  const isBangla2nd = paperPattern === 'bangla_2nd';
+  const isEnglish1st = paperPattern === 'english_1st';
+  const isEnglish2nd = paperPattern === 'english_2nd';
+
+  const shortHeading = isBangla2nd
+    ? 'ব্যাকরণ সংক্ষিপ্ত ও প্রয়োগমূলক প্রশ্ন'
+    : isEnglish1st
+      ? 'Reading Test: Open-Ended Questions (Q&A)'
+      : isEnglish2nd
+        ? 'Grammar Short Practice'
+        : paper.cqQuestions.length > 0
+          ? 'খ বিভাগ: সংক্ষিপ্ত উত্তর প্রশ্ন'
+          : 'সংক্ষিপ্ত উত্তর প্রশ্ন';
+
+  const mcqHeading = isBangla2nd
+    ? 'ব্যাকরণ বহুনির্বাচনী প্রশ্ন (MCQ)'
+    : isEnglish1st
+      ? 'Reading Test: Multiple Choice Questions (MCQ)'
+      : isEnglish2nd
+        ? 'Grammar MCQ'
+        : paper.cqQuestions.length > 0
+          ? 'গ বিভাগ: বহুনির্বাচনী প্রশ্ন (MCQ)'
+          : 'বহুনির্বাচনী প্রশ্ন (MCQ)';
+
+  const specialHeading = isBangla2nd
+    ? 'নির্মিতি ও রচনামূলক অংশ'
+    : isEnglish1st
+      ? 'English 1st Paper: Reading & Writing Test'
+      : isEnglish2nd
+        ? 'English 2nd Paper: Grammar & Composition'
+        : 'English Special: Grammar & Vocabulary';
 
   const handleDownloadPdf = async () => {
     try {
@@ -217,7 +250,7 @@ export const PaperPreview: React.FC<PaperPreviewProps> = ({
           <section className="mt-8 space-y-5">
             <div className="border-b border-slate-300 pb-1.5 flex items-baseline justify-between">
               <h2 className="text-base sm:text-lg font-bold text-slate-900">
-                খ বিভাগ: সংক্ষিপ্ত উত্তর প্রশ্ন
+                {shortHeading}
               </h2>
               <span className="text-xs text-slate-500 font-mono-num">
                 ({toBnDigits(paper.shortQuestions.length)}টি প্রশ্ন)
@@ -258,7 +291,7 @@ export const PaperPreview: React.FC<PaperPreviewProps> = ({
           <section className="mt-8 space-y-5">
             <div className="border-b border-slate-300 pb-1.5 flex items-baseline justify-between">
               <h2 className="text-base sm:text-lg font-bold text-slate-900">
-                গ বিভাগ: বহুনির্বাচনী প্রশ্ন (MCQ)
+                {mcqHeading}
               </h2>
               <span className="text-xs text-slate-500 font-mono-num">
                 ({toBnDigits(paper.mcqQuestions.length)} × ১ = {toBnDigits(paper.mcqQuestions.length)} নম্বর)
@@ -317,15 +350,17 @@ export const PaperPreview: React.FC<PaperPreviewProps> = ({
           </section>
         )}
 
-        {/* Section D: Specialized English Grammar & Vocabulary */}
+        {/* Section D: Specialized Syllabus Items (Bangla 2nd Nirmiti / English 1st & 2nd) */}
         {paper.englishItems.length > 0 && (
           <section className="mt-8 space-y-5">
             <div className="border-b border-slate-300 pb-1.5 flex items-baseline justify-between">
               <h2 className="text-base sm:text-lg font-bold text-slate-900">
-                English Special: Grammar & Vocabulary
+                {specialHeading}
               </h2>
               <span className="text-xs text-slate-500 font-mono-num">
-                ({toBnDigits(paper.englishItems.length)} items)
+                {isBangla2nd
+                  ? `(${toBnDigits(paper.englishItems.length)}টি প্রশ্ন)`
+                  : `(${toBnDigits(paper.englishItems.length)} items)`}
               </span>
             </div>
 
@@ -333,18 +368,20 @@ export const PaperPreview: React.FC<PaperPreviewProps> = ({
               <div key={item.id} className="print-avoid-break space-y-2 pb-4 border-b border-slate-100 last:border-b-0">
                 <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs text-slate-500">
                   <span>
-                    <strong className="text-slate-900 text-sm mr-1.5">{item.number}.</strong>
+                    <strong className="text-slate-900 text-sm mr-1.5 font-mono-num">
+                      {isBangla2nd ? `${toBnDigits(item.number)}।` : `${item.number}.`}
+                    </strong>
                     {item.category} · {item.subType} · {item.difficulty}
                   </span>
                   <span className="font-mono-num font-semibold text-slate-700">
-                    [{item.marks}]
+                    [{isBangla2nd ? toBnDigits(item.marks) : item.marks}]
                   </span>
                 </div>
 
                 {showQuestions && (
                   <div className="space-y-1.5 pl-1">
                     <p className="text-xs font-medium italic text-slate-600">{item.instruction}</p>
-                    <p className="text-sm sm:text-[15px] text-slate-900 leading-relaxed">
+                    <p className="text-sm sm:text-[15px] text-slate-900 leading-relaxed whitespace-pre-line">
                       <RichMathText text={item.promptText} />
                     </p>
                     {item.options && item.options.length > 0 && (
@@ -365,7 +402,11 @@ export const PaperPreview: React.FC<PaperPreviewProps> = ({
                 {showAnswers && (
                   <HandNoteCard
                     handNote={item.handNote}
-                    label={`Answer: ${item.correctAnswer} · বাংলা হ্যান্ড নোট`}
+                    label={
+                      isBangla2nd
+                        ? `উত্তর / মূল বিষয়: ${item.correctAnswer} · হ্যান্ড নোট সমাধান`
+                        : `Answer: ${item.correctAnswer} · বাংলা হ্যান্ড নোট`
+                    }
                   />
                 )}
               </div>

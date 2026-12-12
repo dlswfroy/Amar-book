@@ -1,7 +1,7 @@
 export interface SubjectPreset {
   id: string;
   name: string;
-  category: 'general' | 'science' | 'math' | 'english';
+  category: 'general' | 'science' | 'math' | 'english' | 'bangla_1st' | 'bangla_2nd' | 'english_1st' | 'english_2nd';
   chaptersByClass: Record<string, string[]>;
 }
 
@@ -18,9 +18,9 @@ export const SET_CODES = ['সেট - ক', 'সেট - খ', 'সেট - গ
 
 export const SUBJECT_PRESETS: SubjectPreset[] = [
   {
-    id: 'bangla',
-    name: 'বাংলা',
-    category: 'general',
+    id: 'bangla_1st',
+    name: 'বাংলা ১ম পত্র',
+    category: 'bangla_1st',
     chaptersByClass: {
       '৬ষ্ঠ শ্রেণি': [
         'গদ্য: সততার পুরস্কার — মুহম্মদ শহীদুল্লাহ্',
@@ -41,12 +41,7 @@ export const SUBJECT_PRESETS: SubjectPreset[] = [
         'কবিতা: বাঁচতে দাও — শামসুর রাহমান',
         'কবিতা: পাখির কাছে ফুলের কাছে — আল মাহমুদ',
         'কবিতা: ফাগুন মাস — হুমায়ুন আজাদ',
-        'আনন্দপাঠ: ছবির দেশে কবিতার দেশে / দ্রুত পঠন গল্পসমূহ',
-        'ব্যাকরণ: ভাষা ও বাংলা ভাষা',
-        'ব্যাকরণ: ধ্বনি, বর্ণ ও উচ্চারণ',
-        'ব্যাকরণ: শব্দ ও পদ পরিচয়',
-        'ব্যাকরণ: বিরামচিহ্ন ও বানান শুদ্ধি',
-        'নির্মিতি: সারাংশ, সারমর্ম, চিঠি-আবেদনপত্র ও অনুচ্ছেদ-রচনা',
+        'আনন্দপাঠ: দ্রুত পঠন গল্পসমূহ',
       ],
       '৭ম শ্রেণি': [
         'গদ্য: কাবুলিওয়ালা — রবীন্দ্রনাথ ঠাকুর',
@@ -69,10 +64,6 @@ export const SUBJECT_PRESETS: SubjectPreset[] = [
         'কবিতা: সবার আমি ছাত্র — সুনির্মল বসু',
         'কবিতা: শোন একটি মুজিবরের থেকে — গৌরীপ্রসন্ন মজুমদার',
         'আনন্দপাঠ: দ্রুত পঠন গল্প ও উপন্যাসিকা',
-        'ব্যাকরণ: ভাষা, ব্যাকরণ ও ধ্বনিতত্ত্ব',
-        'ব্যাকরণ: রূপতত্ত্ব, সন্ধি, উপসর্গ ও প্রত্যয়',
-        'ব্যাকরণ: পদ পরিবর্তন, কারক ও বিভক্তি',
-        'নির্মিতি: সারাংশ-সারমর্ম, ভাবসম্প্রসারণ, পত্র ও প্রবন্ধ রচনা',
       ],
       '৮ম শ্রেণি': [
         'গদ্য: অতিথির স্মৃতি — শরৎচন্দ্র চট্টোপাধ্যায়',
@@ -98,11 +89,6 @@ export const SUBJECT_PRESETS: SubjectPreset[] = [
         'কবিতা: একুশের গান — আবদুল গাফ্‌ফার চৌধুরী',
         'কবিতা: নদী — সুকান্ত ভট্টাচার্য',
         'আনন্দপাঠ: দ্রুত পঠন গল্পসমূহ (রবিনসন ক্রুশো / কিশোর সাহিত্য)',
-        'ব্যাকরণ: ভাষা, ধ্বনিতত্ত্ব ও সন্ধি',
-        'ব্যাকরণ: শব্দ, পদ প্রকরণ, ধাতু ও ক্রিয়াপদ',
-        'ব্যাকরণ: সমাস, উপসর্গ, প্রত্যয় ও কারক-বিভক্তি',
-        'ব্যাকরণ: বাক্য প্রকরণ, বাগধারা ও বিপরীত-সমার্থক শব্দ',
-        'নির্মিতি: সারাংশ-সারমর্ম, ভাবসম্প্রসারণ, চিঠি-আবেদনপত্র ও প্রবন্ধ রচনা',
       ],
       '৯ম-১০ম শ্রেণি (এসএসসি)': [
         'গদ্য: প্রত্যুপকার — ঈশ্বরচন্দ্র বিদ্যাসাগর',
@@ -150,16 +136,6 @@ export const SUBJECT_PRESETS: SubjectPreset[] = [
         'কবিতা: বোশেখ — আল মাহমুদ',
         'সহপাঠ (উপন্যাস): কাকতাড়ুয়া — সেলিনা হোসেন',
         'সহপাঠ (নাটক): বহিপীর — সৈয়দ ওয়ালীউল্লাহ্',
-        'ব্যাকরণ: ভাষা ও বাংলা ভাষা, বাংলা ব্যাকরণ ও ভাষার রীতি',
-        'ব্যাকরণ: ধ্বনি ও বর্ণ, স্বরধ্বনি, ব্যঞ্জনধ্বনি ও ধ্বনির পরিবর্তন',
-        'ব্যাকরণ: ণ-ত্ব ও ষ-ত্ব বিধান এবং সন্ধি',
-        'ব্যাকরণ: পুরুষ-স্ত্রীবাচক, দ্বিরুক্ত, সংখ্যাবাচক ও বচন',
-        'ব্যাকরণ: সমাস, উপসর্গ, প্রত্যয় ও ধাতু',
-        'ব্যাকরণ: শব্দের শ্রেণিবিভাগ, পদ প্রকরণ ও ক্রিয়াপদ',
-        'ব্যাকরণ: কারক ও বিভক্তি এবং অনুসর্গ',
-        'ব্যাকরণ: বাক্য, বাচ্য, উক্তি ও বাক্যের অর্থসঙ্গতি',
-        'ব্যাকরণ: বাগধারা, সমার্থক-বিপরীত শব্দ, এক কথায় প্রকাশ ও বিরামচিহ্ন',
-        'নির্মিতি: অনুচ্ছেদ, সারাংশ-সারমর্ম, ভাবসম্প্রসারণ, পত্র-আবেদন, প্রতিবেদন ও প্রবন্ধ রচনা',
       ],
       '১১শ-১২শ শ্রেণি (এইচএসসি)': [
         'গদ্য: অপরিচিতা — রবীন্দ্রনাথ ঠাকুর',
@@ -167,7 +143,7 @@ export const SUBJECT_PRESETS: SubjectPreset[] = [
         'গদ্য: আমার পথ — কাজী নজরুল ইসলাম',
         'গদ্য: মানব-কল্যাণ — আবুল ফজল',
         'গদ্য: মাসি-পিসি — মানিক বন্দ্যোপাধ্যায়',
-        'গদ্য: বায়ান্নর দিনগুলো — বঙ্গবন্ধু শেখ মুজিবুর রহমান',
+        'গদ্য: বায়ান্নর দিনগুলো — শেখ মুজিবুর রহমান',
         'গদ্য: রেইনকোট — আখতারুজ্জামান ইলিয়াস',
         'কবিতা: সোনার তরী — রবীন্দ্রনাথ ঠাকুর',
         'কবিতা: বিদ্রোহী — কাজী নজরুল ইসলাম',
@@ -175,7 +151,6 @@ export const SUBJECT_PRESETS: SubjectPreset[] = [
         'কবিতা: তাহারেই পড়ে মনে — সুফিয়া কামাল',
         'কবিতা: ফেব্রুয়ারি ১৯৬৯ — শামসুর রাহমান',
         'সহপাঠ: লালসালু (উপন্যাস) ও সিরাজউদ্দৌলা (নাটক)',
-        'বাংলা ২য় পত্র: উচ্চারণ, বানান, সমাস, উপসর্গ, বাক্যতত্ত্ব ও নির্মিতি',
       ],
       '৫ম শ্রেণি (প্রাথমিক)': [
         'এই দেশ এই মানুষ',
@@ -186,14 +161,93 @@ export const SUBJECT_PRESETS: SubjectPreset[] = [
         'বীরের রক্তে স্বাধীন এ দেশ',
         'শখের মৃৎশিল্প',
         'স্মরণীয় যাঁরা চিরদিন',
-        'বিপরীত শব্দ, সমার্থক শব্দ ও এক কথায় প্রকাশ',
       ],
     },
   },
   {
-    id: 'english',
-    name: 'ইংরেজি',
-    category: 'english',
+    id: 'bangla_2nd',
+    name: 'বাংলা ২য় পত্র',
+    category: 'bangla_2nd',
+    chaptersByClass: {
+      '৬ষ্ঠ শ্রেণি': [
+        '১ম অধ্যায়: ভাষা ও বাংলা ভাষা',
+        '২য় অধ্যায়: ধ্বনি ও বর্ণ',
+        '৩য় অধ্যায়: রূপতত্ত্ব (শব্দ গঠন, লিঙ্গ, বচন ও পদ পরিচয়)',
+        '৪র্থ অধ্যায়: শব্দার্থ (সমার্থক, বিপরীত ও এক কথায় প্রকাশ)',
+        '৫ম অধ্যায়: বাক্যতত্ত্ব ও বিরামচিহ্ন',
+        '৬ষ্ঠ অধ্যায়: শুদ্ধ বানান রীতি',
+        'নির্মিতি: সারাংশ ও সারমর্ম লিখন',
+        'নির্মিতি: ভাবসম্প্রসারণ',
+        'নির্মিতি: অনুচ্ছেদ রচনা',
+        'নির্মিতি: ব্যক্তিগত পত্র ও আবেদনপত্র',
+        'নির্মিতি: প্রবন্ধ / রচনা লিখন',
+      ],
+      '৭ম শ্রেণি': [
+        '১ম অধ্যায়: ভাষা, বাংলা ভাষা ও ব্যাকরণ',
+        '২য় অধ্যায়: ধ্বনিতত্ত্ব (স্বরধ্বনি, ব্যঞ্জনধ্বনি ও সন্ধি)',
+        '৩য় অধ্যায়: রূপতত্ত্ব (উপসর্গ, প্রত্যয়, শব্দদ্বৈত ও পদ প্রকরণ)',
+        '৪র্থ অধ্যায়: পদ পরিবর্তন, কারক ও বিভক্তি',
+        '৫ম অধ্যায়: বাক্য প্রকরণ, বাগধারা ও বানান শুদ্ধি',
+        '৬ষ্ঠ অধ্যায়: সমার্থক, বিপরীতার্থক ও প্রায়-সমোচ্চারিত শব্দ',
+        'নির্মিতি: সারাংশ ও সারমর্ম লিখন',
+        'নির্মিতি: ভাবসম্প্রসারণ',
+        'নির্মিতি: অনুচ্ছেদ ও পত্র-আবেদনপত্র লিখন',
+        'নির্মিতি: প্রবন্ধ / রচনা লিখন',
+      ],
+      '৮ম শ্রেণি': [
+        '১ম অধ্যায়: ভাষা, মাতৃভাষা ও বাংলা ব্যাকরণ',
+        '২য় অধ্যায়: ধ্বনি, বর্ণ, ধ্বনির পরিবর্তন ও সন্ধি',
+        '৩য় অধ্যায়: শব্দ, পদ প্রকরণ, লিঙ্গ, বচন ও শব্দ গঠন',
+        '৪র্থ অধ্যায়: উপসর্গ, প্রত্যয় ও সমাস',
+        '৫ম অধ্যায়: ধাতু, ক্রিয়াপদ ও ক্রিয়ার কাল',
+        '৬ষ্ঠ অধ্যায়: কারক ও বিভক্তি',
+        '৭ম অধ্যায়: বাক্য ও বাক্যের শ্রেণিবিভাগ',
+        '৮ম অধ্যায়: বিরামচিহ্ন ও বাংলা বানানের নিয়ম',
+        '৯ম অধ্যায়: বাগধারা, সমার্থক শব্দ, বিপরীত শব্দ ও এক কথায় প্রকাশ',
+        'নির্মিতি: সারাংশ ও সারমর্ম লিখন',
+        'নির্মিতি: ভাবসম্প্রসারণ',
+        'নির্মিতি: অনুচ্ছেদ ও সংলাপ রচনা',
+        'নির্মিতি: ব্যক্তিগত পত্র ও আবেদনপত্র',
+        'নির্মিতি: প্রবন্ধ / রচনা লিখন',
+      ],
+      '৯ম-১০ম শ্রেণি (এসএসসি)': [
+        'পরিচ্ছেদ ১-৩: ভাষা, বাংলা ভাষা ও বাংলা ব্যাকরণ',
+        'পরিচ্ছেদ ৪-৭: ধ্বনিতত্ত্ব, স্বরধ্বনি ও ব্যঞ্জনধ্বনি',
+        'পরিচ্ছেদ ৮-১০: ধ্বনির পরিবর্তন, ণ-ত্ব ও ষ-ত্ব বিধান এবং সন্ধি',
+        'পরিচ্ছেদ ১১-১৫: পুরুষ-স্ত্রীবাচক, দ্বিরুক্ত শব্দ, সংখ্যাবাচক, বচন ও পদাশ্রিত নির্দেশক',
+        'পরিচ্ছেদ ১৬-১৯: সমাস, উপসর্গ, কৃৎ ও তদ্ধিত প্রত্যয় এবং ধাতু',
+        'পরিচ্ছেদ ২০-২১: শব্দের শ্রেণিবিভাগ ও পদ প্রকরণ',
+        'পরিচ্ছেদ ২২-২৬: ক্রিয়াপদ, কাল, পুরুষ, বাংলা অনুজ্ঞা ও ক্রিয়া-বিভক্তি',
+        'পরিচ্ছেদ ২৭-২৮: কারক ও বিভক্তি, সম্বন্ধ ও সম্বোধন পদ এবং অনুসর্গ',
+        'পরিচ্ছেদ ২৯-৩২: বাক্য প্রকরণ, বাচ্য ও বাচ্য পরিবর্তন, উক্তি পরিবর্তন ও পদক্রম',
+        'পরিচ্ছেদ ৩৩+: বাগধারা, বাক্য সংকোচন (এক কথায় প্রকাশ), সমার্থক-বিপরীত শব্দ ও বিরামচিহ্ন',
+        'নির্মিতি অংশ: অনুচ্ছেদ রচনা ও সংলাপ',
+        'নির্মিতি অংশ: সারাংশ ও সারমর্ম লিখন',
+        'নির্মিতি অংশ: ভাবসম্প্রসারণ',
+        'নির্মিতি অংশ: ব্যক্তিগত পত্র, আবেদনপত্র ও মানপত্র',
+        'নির্মিতি অংশ: প্রতিবেদন প্রণয়ন',
+        'নির্মিতি অংশ: প্রবন্ধ / রচনা লিখন',
+      ],
+      '১১শ-১২শ শ্রেণি (এইচএসসি)': [
+        'বাংলা উচ্চারণের নিয়ম ও বাংলা বানানের নিয়ম',
+        'বাংলা ভাষার ব্যাকরণিক শব্দশ্রেণি',
+        'বাংলা শব্দগঠন: উপসর্গ, প্রত্যয় ও সমাস',
+        'বাক্যতত্ত্ব ও বাংলা ভাষার অপপ্রয়োগ-শুদ্ধপ্রয়োগ',
+        'নির্মিতি: পারিভাষিক শব্দ, অনুবাদ, দিনলিপি ও অভিজ্ঞতা বর্ণনা',
+        'নির্মিতি: ভাষণ, প্রতিবেদন, বৈদ্যুতিক চিঠি, আবেদনপত্র, সারাংশ-ভাবসম্প্রসারণ, সংলাপ ও প্রবন্ধ',
+      ],
+      '৫ম শ্রেণি (প্রাথমিক)': [
+        'পদ প্রকরণ ও ক্রিয়ার কাল',
+        'বিপরীত শব্দ, সমার্থক শব্দ ও এক কথায় প্রকাশ',
+        'বিরামচিহ্ন ও যুক্তবর্ণ',
+        'ফরম পূরণ, দরখাস্ত ও রচনা লিখন',
+      ],
+    },
+  },
+  {
+    id: 'english_1st',
+    name: 'ইংরেজি ১ম পত্র',
+    category: 'english_1st',
     chaptersByClass: {
       '৬ষ্ঠ শ্রেণি': [
         'Lesson 1: Going to a new school',
@@ -214,9 +268,6 @@ export const SUBJECT_PRESETS: SubjectPreset[] = [
         'Lesson 16: Boats sail on the rivers',
         'Lesson 17: Are you listening? - 2',
         'Lesson 18: Make your snacks',
-        'Grammar: Parts of Speech, Articles & Number-Gender',
-        'Grammar: Tense, Be/Have Verbs & Simple Sentences',
-        'Composition: Paragraph, Letter, Dialogue & Comprehension',
       ],
       '৭ম শ্রেণি': [
         'Unit 1: Attention, please',
@@ -228,9 +279,6 @@ export const SUBJECT_PRESETS: SubjectPreset[] = [
         'Unit 7: Games and sports',
         'Unit 8: Likes and dislikes',
         'Unit 9: Climate change',
-        'Grammar: Right Form of Verbs, Prepositions & Articles',
-        'Grammar: Tense, Transformation of Sentences & Punctuation',
-        'Composition: Paragraph, Email/Letter, Dialogue & Story Writing',
       ],
       '৮ম শ্রেণি': [
         'Unit 1: A glimpse of our culture',
@@ -244,10 +292,6 @@ export const SUBJECT_PRESETS: SubjectPreset[] = [
         'Unit 9: Things that have changed our life',
         'Unit 10: Fables',
         "Unit 11: Women's Role in Uprisings",
-        'Grammar: Articles, Prepositions, Right Form of Verbs & Suffix-Prefix',
-        'Grammar: Voice Change, Narration & Transformation of Sentences',
-        'Grammar: Cloze Test (With/Without Clues) & Substitution Table',
-        'Composition: Paragraph, Formal/Informal Letter, Email & Dialogue',
       ],
       '৯ম-১০ম শ্রেণি (এসএসসি)': [
         'Unit 1: Father of the Nation / Good Citizens',
@@ -265,11 +309,6 @@ export const SUBJECT_PRESETS: SubjectPreset[] = [
         'Unit 13: Media and Modes of E-communication',
         'Unit 14: Pleasure and Purpose / Environment and Nature',
         'Unit 15: Education and Life',
-        'Grammar: Gap Filling (Clues / Without Clues) & Substitution Table',
-        'Grammar: Right Form of Verbs & Changing Sentences (Voice/Degree/Simple-Complex-Compound)',
-        'Grammar: Narrative Style (Direct & Indirect Speech) & Completing Sentences',
-        'Grammar: Suffixes-Prefixes, Tag Questions, Connectors & Punctuation',
-        'Composition: Paragraph, Story, Graph-Chart, Formal Letter/CV & Composition',
       ],
       '১১শ-১২শ শ্রেণি (এইচএসসি)': [
         'Unit 1: People or Institutions Making History',
@@ -284,13 +323,83 @@ export const SUBJECT_PRESETS: SubjectPreset[] = [
         'Unit 10: Education and Life',
         'Unit 11: Tours and Travels',
         'Unit 12: Peace and Conflict',
-        'Grammar: Prepositions, Special Words/Phrases, Modifiers & Connectors',
-        'Grammar: Right Form of Verbs, Narration, Transformation & Synonyms-Antonyms',
+      ],
+      '৫ম শ্রেণি (প্রাথমিক)': [
+        'Unit 1-5: Greetings, Days, Months & Saikat’s Family',
+        'Unit 6-12: Eat Healthy, Cyclones, St. Martin’s Island',
+        'Unit 13-25: Telling the Time, Liberation War Museum & Story',
+      ],
+    },
+  },
+  {
+    id: 'english_2nd',
+    name: 'ইংরেজি ২য় পত্র',
+    category: 'english_2nd',
+    chaptersByClass: {
+      '৬ষ্ঠ শ্রেণি': [
+        'Unit 1: Parts of Speech (Noun, Pronoun, Adjective, Verb, Adverb)',
+        'Unit 2: Articles (A, An, The & Zero Article)',
+        'Unit 3: Number, Gender & Person',
+        'Unit 4: Tense & Right Form of Verbs (Basic)',
+        'Unit 5: Prepositions & Conjunctions',
+        'Unit 6: Sentence Types & Capitalization-Punctuation',
+        'Composition: Paragraph Writing',
+        'Composition: Informal Letter & Application Writing',
+        'Composition: Dialogue & Short Story Writing',
+      ],
+      '৭ম শ্রেণি': [
+        'Unit 1: Parts of Speech & Modals',
+        'Unit 2: Articles & Prepositions',
+        'Unit 3: Tense & Right Form of Verbs',
+        'Unit 4: Linking Words & Degrees of Comparison',
+        'Unit 5: Changing Sentences (Affirmative, Negative, Interrogative, Exclamatory)',
+        'Unit 6: Punctuation & Capitalization',
+        'Composition: Paragraph & Dialogue Writing',
+        'Composition: Formal/Informal Letter & Email Writing',
+        'Composition: Completing a Story & Short Composition',
+      ],
+      '৮ম শ্রেণি': [
+        'Unit 1: Gap Filling Activities with/without Clues (Articles & Prepositions)',
+        'Unit 2: Substitution Table',
+        'Unit 3: Right Form of Verbs',
+        'Unit 4: Changing Sentences (Voice, Degree, Affirmative-Negative-Interrogative)',
+        'Unit 5: Narrative Style (Direct & Indirect Speech)',
+        'Unit 6: Suffixes and Prefixes',
+        'Unit 7: Capitalization and Punctuation',
+        'Composition: Email / Formal Letter / Application',
+        'Composition: Paragraph & Short Composition Writing',
+      ],
+      '৯ম-১০ম শ্রেণি (এসএসসি)': [
+        'Grammar 1: Gap Filling Activities with Clues (Prepositions, Articles & Parts of Speech)',
+        'Grammar 2: Gap Filling Activities without Clues',
+        'Grammar 3: Substitution Table',
+        'Grammar 4: Right Form of Verbs',
+        'Grammar 5: Narrative Style (Direct to Indirect & Vice Versa)',
+        'Grammar 6: Changing Sentences (Voice, Degree, Simple-Complex-Compound, Assertive-Interrogative)',
+        'Grammar 7: Completing Sentences (Conditionals, Clauses & Phrases)',
+        'Grammar 8: Use of Suffixes and Prefixes',
+        'Grammar 9: Tag Questions',
+        'Grammar 10: Sentence Connectors',
+        'Grammar 11: Punctuation and Capitalization',
+        'Composition 12: Writing CV with Cover Letter',
+        'Composition 13: Formal Letter / Complaint / Notice / Email',
+        'Composition 14: Paragraph Writing',
+        'Composition 15: Composition / Essay Writing',
+      ],
+      '১১শ-১২শ শ্রেণি (এইচএসসি)': [
+        'Grammar: Prepositions & Special Uses of Words and Phrases',
+        'Grammar: Completing Sentences & Right Form of Verbs',
+        'Grammar: Narrative Style (Narration)',
+        'Grammar: Use of Modifiers',
+        'Grammar: Sentence Connectors & Pronoun Reference',
+        'Grammar: Synonyms-Antonyms & Punctuation',
+        'Composition: Formal Letter / Application / Email & Report Writing',
+        'Composition: Paragraph & Essay Composition',
       ],
       '৫ম শ্রেণি (প্রাথমিক)': [
         'Wh-Questions & Tense',
-        'Basic Grammar, Articles & Word Meaning',
-        'Short Composition, Letter & Unseen Passage',
+        'Rearranging Words, Punctuation & Capitalization',
+        'Form Completion, Letter & Short Composition',
       ],
     },
   },
@@ -1040,31 +1149,108 @@ export const SUBJECT_PRESETS: SubjectPreset[] = [
 ];
 
 export const ENGLISH_GRAMMAR_TOPICS = [
-  'Parts of Speech',
-  'Tense & Right Form of Verbs',
+  'Gap Filling (With/Without Clues)',
+  'Substitution Table',
+  'Right Form of Verbs',
   'Articles & Prepositions',
-  'Voice Change (Active/Passive)',
-  'Narration (Direct/Indirect)',
-  'Transformation of Sentences',
-  'Tag Questions',
+  'Changing Sentences (Voice/Degree/Transformation)',
+  'Narrative Style (Direct & Indirect)',
   'Completing Sentences',
-  'Modifiers & Connectors',
+  'Tag Questions',
+  'Sentence Connectors',
   'Suffix & Prefix',
+  'Punctuation & Capitalization',
 ];
 
 export const ENGLISH_VOCAB_TOPICS = [
   'Synonyms & Antonyms',
-  'Word Meaning & Usage',
-  'Idioms & Phrases',
   'Cloze Test (With/Without Clues)',
-  'Phrasal Verbs',
+  'Formal Letter / CV / Email',
+  'Paragraph & Composition',
 ];
 
-export function detectSubjectCategory(subjectName: string): 'science' | 'math' | 'english' | 'general' {
+export const ENGLISH_1ST_READING_TOPICS = [
+  'Seen Passage + MCQ',
+  'Open-Ended Short Questions (Q&A)',
+  'Unseen Passage + Information Transfer',
+  'Gap Filling (Without Clues)',
+  'Matching Column / Rearranging Sentences',
+  'Summarizing Passage',
+];
+
+export const ENGLISH_1ST_WRITING_TOPICS = [
+  'Paragraph Writing',
+  'Completing a Story',
+  'Email / Informal & Formal Letter',
+  'Dialogue Writing',
+  'Describing Graphs / Charts',
+];
+
+export const BANGLA_2ND_GRAMMAR_TOPICS = [
+  'সন্ধি বিচ্ছেদ ও ধ্বনি পরিবর্তন',
+  'ব্যাসবাক্যসহ সমাস নির্ণয়',
+  'কারক ও বিভক্তি',
+  'উপসর্গ ও প্রকৃতি-প্রত্যয়',
+  'বাক্য, বাচ্য ও উক্তি পরিবর্তন',
+  'বাগধারা ও এক কথায় প্রকাশ',
+  'সমার্থক ও বিপরীত শব্দ',
+];
+
+export const BANGLA_2ND_NIRMITI_TOPICS = [
+  'অনুচ্ছেদ রচনা',
+  'সারাংশ ও সারমর্ম',
+  'ভাবসম্প্রসারণ',
+  'পত্র ও আবেদনপত্র',
+  'প্রতিবেদন প্রণয়ন',
+  'প্রবন্ধ / রচনা',
+];
+
+export type PaperPatternType = 'standard' | 'bangla_1st' | 'bangla_2nd' | 'english_1st' | 'english_2nd';
+
+export function detectPaperPattern(subjectName: string): PaperPatternType {
   const s = subjectName.toLowerCase();
-  if (s.includes('ইংরেজি') || s.includes('english')) {
-    return 'english';
+  if (
+    s.includes('বাংলা ২য়') ||
+    s.includes('বাংলা দ্বিতীয়') ||
+    s.includes('ব্যাকরণ ও নির্মিতি') ||
+    s.includes('bangla 2nd')
+  ) {
+    return 'bangla_2nd';
   }
+  if (
+    s.includes('বাংলা ১ম') ||
+    s.includes('বাংলা প্রথম') ||
+    s.includes('বাংলা সাহিত্য') ||
+    s.includes('bangla 1st')
+  ) {
+    return 'bangla_1st';
+  }
+  if (
+    s.includes('ইংরেজি ১ম') ||
+    s.includes('ইংরেজি প্রথম') ||
+    s.includes('english 1st') ||
+    s.includes('english for today')
+  ) {
+    return 'english_1st';
+  }
+  if (
+    s.includes('ইংরেজি ২য়') ||
+    s.includes('ইংরেজি দ্বিতীয়') ||
+    s.includes('english 2nd') ||
+    s.includes('ইংরেজি') ||
+    s.includes('english')
+  ) {
+    return 'english_2nd';
+  }
+  return 'standard';
+}
+
+export function detectSubjectCategory(
+  subjectName: string
+): 'science' | 'math' | 'english' | 'bangla_1st' | 'bangla_2nd' | 'english_1st' | 'english_2nd' | 'general' {
+  const pattern = detectPaperPattern(subjectName);
+  if (pattern !== 'standard') return pattern;
+  const s = subjectName.toLowerCase();
   if (
     s.includes('গণিত') ||
     s.includes('math') ||

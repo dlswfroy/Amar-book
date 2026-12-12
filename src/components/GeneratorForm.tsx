@@ -11,11 +11,16 @@ import {
   X,
 } from 'lucide-react';
 import {
+  BANGLA_2ND_GRAMMAR_TOPICS,
+  BANGLA_2ND_NIRMITI_TOPICS,
   CLASS_LEVELS,
+  ENGLISH_1ST_READING_TOPICS,
+  ENGLISH_1ST_WRITING_TOPICS,
   ENGLISH_GRAMMAR_TOPICS,
   ENGLISH_VOCAB_TOPICS,
   SET_CODES,
   SUBJECT_PRESETS,
+  detectPaperPattern,
   detectSubjectCategory,
 } from '../data/curriculum';
 import type { DiagramQuestionType, EnglishFocusMode, GeneratePaperRequest } from '../types/question';
@@ -57,14 +62,14 @@ export const GeneratorForm: React.FC<GeneratorFormProps> = ({
   const [shortCount, setShortCount] = useState<number>(3);
   const [mcqCount, setMcqCount] = useState<number>(5);
 
-  // English special controls
+  // Specialized syllabus controls (English 1st/2nd & Bangla 2nd Paper)
   const [englishFocus, setEnglishFocus] = useState<EnglishFocusMode>('both');
   const [englishItemCount, setEnglishItemCount] = useState<number>(6);
   const [englishTopics, setEnglishTopics] = useState<string[]>([
-    'Tense & Right Form of Verbs',
-    'Voice Change (Active/Passive)',
-    'Synonyms & Antonyms',
-    'Idioms & Phrases',
+    'Gap Filling (With/Without Clues)',
+    'Right Form of Verbs',
+    'Narrative Style (Direct & Indirect)',
+    'Changing Sentences (Voice/Degree/Transformation)',
   ]);
 
   // Science, Math & Diagram special toggles
@@ -98,9 +103,15 @@ export const GeneratorForm: React.FC<GeneratorFormProps> = ({
 
   const effectiveClassLevel = useCustomClass ? customClass.trim() || 'যেকোনো শ্রেণি' : classLevel;
   const subjectCategory = detectSubjectCategory(activeSubjectName);
+  const paperPattern = detectPaperPattern(activeSubjectName);
+  const allowsCq = paperPattern === 'standard' || paperPattern === 'bangla_1st';
+  const isBangla2nd = paperPattern === 'bangla_2nd';
+  const isEnglish1st = paperPattern === 'english_1st';
+  const isEnglish2nd = paperPattern === 'english_2nd';
   const isScience = subjectCategory === 'science';
   const isMath = subjectCategory === 'math';
-  const isEnglish = subjectCategory === 'english';
+  const isEnglish = isEnglish1st || isEnglish2nd;
+  const usesSpecialPanel = isBangla2nd || isEnglish1st || isEnglish2nd;
 
   const chapterSuggestions = useMemo(() => {
     if (selectedSubjectId === 'custom') return [];
@@ -151,7 +162,9 @@ export const GeneratorForm: React.FC<GeneratorFormProps> = ({
     };
   }, [chapterDropdownOpen]);
 
-  const totalQuestions = cqCount + shortCount + mcqCount + (isEnglish ? englishItemCount : 0);
+  const effectiveCqCount = allowsCq ? cqCount : 0;
+  const effectiveSpecialCount = usesSpecialPanel ? englishItemCount : 0;
+  const totalQuestions = effectiveCqCount + shortCount + mcqCount + effectiveSpecialCount;
 
   const applySubjectDefaults = (subjectId: string, targetClass: string, isCustomCls: boolean) => {
     const preset = SUBJECT_PRESETS.find((s) => s.id === subjectId);
@@ -162,14 +175,65 @@ export const GeneratorForm: React.FC<GeneratorFormProps> = ({
     if (list && list.length > 0 && !useCustomChapter) {
       setChapter(list[0]);
     }
-    if (preset.category === 'english') {
-      setCqCount(1);
-      setShortCount(2);
-      setMcqCount(2);
-      setEnglishItemCount(6);
+    if (preset.category === 'bangla_2nd') {
+      setCqCount(0);
+      setShortCount(5);
+      setMcqCount(15);
+      setEnglishItemCount(4);
+      setEnglishFocus('both');
+      setEnglishTopics([
+        'সন্ধি বিচ্ছেদ ও ধ্বনি পরিবর্তন',
+        'ব্যাসবাক্যসহ সমাস নির্ণয়',
+        'কারক ও বিভক্তি',
+        'ভাবসম্প্রসারণ',
+        'পত্র ও আবেদনপত্র',
+      ]);
+      setEnableDiagrams(false);
+    } else if (preset.category === 'english_1st') {
+      setCqCount(0);
+      setShortCount(4);
+      setMcqCount(5);
+      setEnglishItemCount(4);
+      setEnglishFocus('both');
+      setEnglishTopics([
+        'Seen Passage + MCQ',
+        'Open-Ended Short Questions (Q&A)',
+        'Gap Filling (Without Clues)',
+        'Paragraph Writing',
+        'Completing a Story',
+      ]);
+      setEnableDiagrams(false);
+    } else if (preset.category === 'english_2nd' || preset.category === 'english') {
+      setCqCount(0);
+      setShortCount(0);
+      setMcqCount(0);
+      setEnglishItemCount(8);
+      setEnglishFocus('both');
+      setEnglishTopics([
+        'Gap Filling (With/Without Clues)',
+        'Right Form of Verbs',
+        'Narrative Style (Direct & Indirect)',
+        'Changing Sentences (Voice/Degree/Transformation)',
+        'Tag Questions',
+        'Formal Letter / CV / Email',
+      ]);
+      setEnableDiagrams(false);
+    } else if (preset.category === 'bangla_1st') {
+      setCqCount(2);
+      setShortCount(3);
+      setMcqCount(5);
+      setEnglishItemCount(0);
+      setEnableDiagrams(false);
     } else if (preset.category === 'science' || preset.category === 'math') {
+      if (cqCount === 0) setCqCount(2);
+      if (shortCount === 0) setShortCount(3);
+      if (mcqCount === 0) setMcqCount(5);
       setEnableDiagrams(true);
       setEnableEquations(true);
+    } else {
+      if (cqCount === 0) setCqCount(2);
+      if (shortCount === 0) setShortCount(3);
+      if (mcqCount === 0) setMcqCount(5);
     }
   };
 
@@ -230,6 +294,7 @@ export const GeneratorForm: React.FC<GeneratorFormProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const filteredDiagramTypes = diagramQuestionTypes.filter((t) => allowsCq || t !== 'cq');
     await onGenerate({
       institutionName,
       examTitle,
@@ -238,14 +303,18 @@ export const GeneratorForm: React.FC<GeneratorFormProps> = ({
       chapter,
       setCode,
       duration,
-      cqCount,
+      cqCount: allowsCq ? cqCount : 0,
       shortCount,
       mcqCount,
-      englishItemCount: isEnglish ? englishItemCount : 0,
+      englishItemCount: usesSpecialPanel ? englishItemCount : 0,
       englishFocus,
       englishTopics,
       enableDiagrams,
-      diagramQuestionTypes: enableDiagrams ? diagramQuestionTypes : [],
+      diagramQuestionTypes: enableDiagrams
+        ? filteredDiagramTypes.length > 0
+          ? filteredDiagramTypes
+          : ['short', 'mcq']
+        : [],
       enableEquations: isScience || isMath ? enableEquations : false,
       customInstructions,
     });
@@ -502,12 +571,22 @@ export const GeneratorForm: React.FC<GeneratorFormProps> = ({
 
       {/* Question Set Configuration */}
       <div className="space-y-3 pt-1 border-t border-slate-100">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <span className="text-sm font-semibold text-slate-800">প্রশ্ন সেট ও সংখ্যা</span>
           <span className="text-xs text-slate-500 font-mono-num">
             মোট প্রশ্ন: {toBnDigits(totalQuestions)}টি
           </span>
         </div>
+
+        {!allowsCq && (
+          <p className="text-[11px] font-medium text-emerald-800 leading-snug">
+            {isBangla2nd
+              ? 'সিলেবাস কাঠামো: বাংলা ২য় পত্রে সৃজনশীল হয় না — ব্যাকরণ (MCQ ও সংক্ষিপ্ত) ও নির্মিতি অংশ।'
+              : isEnglish1st
+                ? 'সিলেবাস কাঠামো: ইংরেজি ১ম পত্রে সৃজনশীল হয় না — Reading Test (Passage/Q&A/MCQ) ও Writing Test।'
+                : 'সিলেবাস কাঠামো: ইংরেজি ২য় পত্রে সৃজনশীল হয় না — Grammar ও Composition অংশ।'}
+          </p>
+        )}
 
         <div className="grid grid-cols-2 gap-2.5">
           <div>
@@ -528,24 +607,32 @@ export const GeneratorForm: React.FC<GeneratorFormProps> = ({
             </select>
           </div>
 
-          <div>
-            <label htmlFor="cq-count" className="block text-xs font-medium text-slate-600 mb-1">
-              সৃজনশীল (CQ)
-            </label>
-            <input
-              id="cq-count"
-              type="number"
-              min={0}
-              max={100}
-              value={cqCount}
-              onChange={(e) => setCqCount(Math.max(0, Math.min(100, Number(e.target.value) || 0)))}
-              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-mono-num text-slate-900 focus:border-emerald-600 focus:outline-none"
-            />
-          </div>
+          {allowsCq && (
+            <div>
+              <label htmlFor="cq-count" className="block text-xs font-medium text-slate-600 mb-1">
+                সৃজনশীল (CQ)
+              </label>
+              <input
+                id="cq-count"
+                type="number"
+                min={0}
+                max={100}
+                value={cqCount}
+                onChange={(e) => setCqCount(Math.max(0, Math.min(100, Number(e.target.value) || 0)))}
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-mono-num text-slate-900 focus:border-emerald-600 focus:outline-none"
+              />
+            </div>
+          )}
 
           <div>
             <label htmlFor="short-count" className="block text-xs font-medium text-slate-600 mb-1">
-              সংক্ষিপ্ত প্রশ্ন
+              {isBangla2nd
+                ? 'ব্যাকরণ সংক্ষিপ্ত প্রশ্ন'
+                : isEnglish1st
+                  ? 'Reading Q&A (সংক্ষিপ্ত)'
+                  : isEnglish2nd
+                    ? 'অতিরিক্ত সংক্ষিপ্ত প্রশ্ন'
+                    : 'সংক্ষিপ্ত প্রশ্ন'}
             </label>
             <input
               id="short-count"
@@ -560,7 +647,13 @@ export const GeneratorForm: React.FC<GeneratorFormProps> = ({
 
           <div>
             <label htmlFor="mcq-count" className="block text-xs font-medium text-slate-600 mb-1">
-              বহুনির্বাচনী (MCQ)
+              {isBangla2nd
+                ? 'ব্যাকরণ MCQ'
+                : isEnglish1st
+                  ? 'Passage MCQ'
+                  : isEnglish2nd
+                    ? 'Grammar MCQ'
+                    : 'বহুনির্বাচনী (MCQ)'}
             </label>
             <input
               id="mcq-count"
@@ -575,28 +668,49 @@ export const GeneratorForm: React.FC<GeneratorFormProps> = ({
         </div>
       </div>
 
-      {/* Special English Grammar & Vocabulary Feature */}
-      {isEnglish && (
+      {/* Specialized Syllabus Mode for Bangla 2nd, English 1st & English 2nd */}
+      {usesSpecialPanel && (
         <div className="rounded-lg border border-indigo-200 bg-indigo-50/50 p-3.5 space-y-3">
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold text-indigo-900 flex items-center gap-1.5">
-              <BookCheck className="w-4 h-4 text-indigo-700" aria-hidden="true" />
-              ইংরেজি Grammar ও Vocabulary বিশেষ মোড
+              <BookCheck className="w-4 h-4 text-indigo-700 shrink-0" aria-hidden="true" />
+              <span>
+                {isBangla2nd
+                  ? 'বাংলা ২য় পত্র: ব্যাকরণ ও নির্মিতি কাঠামো'
+                  : isEnglish1st
+                    ? 'ইংরেজি ১ম পত্র: Reading ও Writing কাঠামো'
+                    : 'ইংরেজি ২য় পত্র: Grammar ও Composition কাঠামো'}
+              </span>
             </span>
           </div>
 
           <div className="grid grid-cols-2 gap-1.5 bg-white p-1 rounded-lg border border-indigo-100">
-            {[
-              { id: 'both', label: 'Grammar + Vocab' },
-              { id: 'grammar', label: 'শুধু Grammar' },
-              { id: 'vocabulary', label: 'শুধু Vocabulary' },
-              { id: 'comprehension', label: 'Reading ও CQ' },
-            ].map((opt) => (
+            {(isBangla2nd
+              ? [
+                  { id: 'both', label: 'ব্যাকরণ + নির্মিতি' },
+                  { id: 'grammar', label: 'শুধু ব্যাকরণ' },
+                  { id: 'nirmiti', label: 'নির্মিতি (সারাংশ/পত্র)' },
+                  { id: 'writing', label: 'প্রতিবেদন ও রচনা' },
+                ]
+              : isEnglish1st
+                ? [
+                    { id: 'both', label: 'Reading + Writing' },
+                    { id: 'reading', label: 'শুধু Reading Test' },
+                    { id: 'writing', label: 'শুধু Writing Test' },
+                    { id: 'comprehension', label: 'Passage + Summary' },
+                  ]
+                : [
+                    { id: 'both', label: 'Grammar + Composition' },
+                    { id: 'grammar', label: 'শুধু Grammar (Part A)' },
+                    { id: 'writing', label: 'Composition (Part B)' },
+                    { id: 'vocabulary', label: 'Cloze Test ও Vocab' },
+                  ]
+            ).map((opt) => (
               <button
                 key={opt.id}
                 type="button"
                 onClick={() => setEnglishFocus(opt.id as EnglishFocusMode)}
-                className={`px-2 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                className={`px-2 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
                   englishFocus === opt.id
                     ? 'bg-indigo-600 text-white'
                     : 'text-slate-600 hover:bg-slate-50'
@@ -609,7 +723,11 @@ export const GeneratorForm: React.FC<GeneratorFormProps> = ({
 
           <div>
             <label htmlFor="eng-count" className="block text-xs font-medium text-slate-700 mb-1">
-              Grammar / Vocabulary প্রশ্ন সংখ্যা
+              {isBangla2nd
+                ? 'নির্মিতি ও প্রয়োগমূলক প্রশ্ন সংখ্যা'
+                : isEnglish1st
+                  ? 'Reading ও Writing আইটেম সংখ্যা'
+                  : 'Grammar ও Composition আইটেম সংখ্যা'}
             </label>
             <input
               id="eng-count"
@@ -622,33 +740,58 @@ export const GeneratorForm: React.FC<GeneratorFormProps> = ({
             />
           </div>
 
-          {englishFocus !== 'comprehension' && (
-            <div className="space-y-2">
-              <p className="text-xs font-medium text-slate-700">পছন্দের Grammar ও Vocabulary টপিক:</p>
-              <div className="flex flex-wrap gap-1.5">
-                {[
-                  ...(englishFocus === 'vocabulary' ? [] : ENGLISH_GRAMMAR_TOPICS),
-                  ...(englishFocus === 'grammar' ? [] : ENGLISH_VOCAB_TOPICS),
-                ].map((topic) => {
-                  const active = englishTopics.includes(topic);
-                  return (
-                    <button
-                      key={topic}
-                      type="button"
-                      onClick={() => toggleEnglishTopic(topic)}
-                      className={`px-2 py-1 text-[11px] rounded border transition-colors ${
-                        active
-                          ? 'bg-indigo-600 border-indigo-600 text-white font-medium'
-                          : 'bg-white border-slate-200 text-slate-600 hover:border-indigo-300'
-                      }`}
-                    >
-                      {topic}
-                    </button>
-                  );
-                })}
-              </div>
+          <div className="space-y-2">
+            <p className="text-xs font-medium text-slate-700">
+              {isBangla2nd
+                ? 'সিলেবাস অনুযায়ী পছন্দের ব্যাকরণ ও নির্মিতি টপিক:'
+                : isEnglish1st
+                  ? 'Reading ও Writing Test টপিক নির্বাচন:'
+                  : 'Grammar ও Composition টপিক নির্বাচন:'}
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {(isBangla2nd
+                ? [
+                    ...(englishFocus === 'nirmiti' || englishFocus === 'writing'
+                      ? []
+                      : BANGLA_2ND_GRAMMAR_TOPICS),
+                    ...(englishFocus === 'grammar' ? [] : BANGLA_2ND_NIRMITI_TOPICS),
+                  ]
+                : isEnglish1st
+                  ? [
+                      ...(englishFocus === 'writing' ? [] : ENGLISH_1ST_READING_TOPICS),
+                      ...(englishFocus === 'reading' || englishFocus === 'comprehension'
+                        ? []
+                        : ENGLISH_1ST_WRITING_TOPICS),
+                    ]
+                  : [
+                      ...(englishFocus === 'writing' || englishFocus === 'vocabulary'
+                        ? []
+                        : ENGLISH_GRAMMAR_TOPICS),
+                      ...(englishFocus === 'grammar'
+                        ? []
+                        : englishFocus === 'writing'
+                          ? ['Formal Letter / CV / Email', 'Paragraph & Composition']
+                          : ENGLISH_VOCAB_TOPICS),
+                    ]
+              ).map((topic) => {
+                const active = englishTopics.includes(topic);
+                return (
+                  <button
+                    key={topic}
+                    type="button"
+                    onClick={() => toggleEnglishTopic(topic)}
+                    className={`px-2 py-1 text-[11px] rounded border transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-indigo-600 border-indigo-600 text-white font-medium'
+                        : 'bg-white border-slate-200 text-slate-600 hover:border-indigo-300'
+                    }`}
+                  >
+                    {topic}
+                  </button>
+                );
+              })}
             </div>
-          )}
+          </div>
         </div>
       )}
 
@@ -681,9 +824,9 @@ export const GeneratorForm: React.FC<GeneratorFormProps> = ({
               <p className="text-[11px] font-semibold text-slate-700">
                 কোন ধরনের প্রশ্নে চিত্র চান?
               </p>
-              <div className="grid grid-cols-3 gap-1.5">
+              <div className={`grid gap-1.5 ${allowsCq ? 'grid-cols-3' : 'grid-cols-2'}`}>
                 {[
-                  { id: 'cq' as const, label: 'সৃজনশীল' },
+                  ...(allowsCq ? [{ id: 'cq' as const, label: 'সৃজনশীল' }] : []),
                   { id: 'short' as const, label: 'সংক্ষিপ্ত' },
                   { id: 'mcq' as const, label: 'বহুনির্বাচনী' },
                 ].map((opt) => {

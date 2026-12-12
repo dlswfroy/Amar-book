@@ -2,7 +2,14 @@ export type DifficultyLevel = 'সহজ' | 'মধ্যমান' | 'কঠি
 
 export type QuestionViewMode = 'paper' | 'handnote' | 'combined';
 
-export type EnglishFocusMode = 'both' | 'grammar' | 'vocabulary' | 'comprehension';
+export type EnglishFocusMode =
+  | 'both'
+  | 'grammar'
+  | 'vocabulary'
+  | 'comprehension'
+  | 'reading'
+  | 'writing'
+  | 'nirmiti';
 
 export interface HandNoteAnswer {
   coreIdea: string;
@@ -61,7 +68,7 @@ export interface McqQuestion {
 export interface EnglishSpecializedItem {
   id: string;
   number: number;
-  category: 'Grammar' | 'Vocabulary';
+  category: string;
   subType: string;
   difficulty: DifficultyLevel;
   marks: number;

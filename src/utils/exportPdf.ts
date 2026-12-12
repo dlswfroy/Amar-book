@@ -1,4 +1,5 @@
 import { jsPDF } from 'jspdf';
+import { detectPaperPattern } from '../data/curriculum';
 import type { GeneratedQuestionPaper, HandNoteAnswer, QuestionViewMode } from '../types/question';
 import { toBnDigits } from './bengali';
 import { cleanLatexToUnicode, formatStepLines } from './mathFormat';
@@ -417,6 +418,38 @@ export async function downloadQuestionPaperPdf(
 
   const showQuestions = mode === 'paper' || mode === 'combined';
   const showAnswers = mode === 'handnote' || mode === 'combined';
+  const paperPattern = detectPaperPattern(paper.subject);
+  const isBangla2nd = paperPattern === 'bangla_2nd';
+  const isEnglish1st = paperPattern === 'english_1st';
+  const isEnglish2nd = paperPattern === 'english_2nd';
+
+  const shortHeading = isBangla2nd
+    ? 'ব্যাকরণ সংক্ষিপ্ত ও প্রয়োগমূলক প্রশ্ন'
+    : isEnglish1st
+      ? 'Reading Test: Open-Ended Questions (Q&A)'
+      : isEnglish2nd
+        ? 'Grammar Short Practice'
+        : paper.cqQuestions.length > 0
+          ? 'খ বিভাগ: সংক্ষিপ্ত উত্তর প্রশ্ন'
+          : 'সংক্ষিপ্ত উত্তর প্রশ্ন';
+
+  const mcqHeading = isBangla2nd
+    ? 'ব্যাকরণ বহুনির্বাচনী প্রশ্ন (MCQ)'
+    : isEnglish1st
+      ? 'Reading Test: Multiple Choice Questions (MCQ)'
+      : isEnglish2nd
+        ? 'Grammar MCQ'
+        : paper.cqQuestions.length > 0
+          ? 'গ বিভাগ: বহুনির্বাচনী প্রশ্ন (MCQ)'
+          : 'বহুনির্বাচনী প্রশ্ন (MCQ)';
+
+  const specialHeading = isBangla2nd
+    ? 'নির্মিতি ও রচনামূলক অংশ'
+    : isEnglish1st
+      ? 'English 1st Paper: Reading & Writing Test'
+      : isEnglish2nd
+        ? 'English 2nd Paper: Grammar & Composition'
+        : 'English Special: Grammar & Vocabulary';
 
   const paginator = new PdfPaginator();
 
@@ -539,7 +572,7 @@ export async function downloadQuestionPaperPdf(
   // Short Questions
   if (paper.shortQuestions.length > 0) {
     paginator.drawSectionHeader(
-      'খ বিভাগ: সংক্ষিপ্ত উত্তর প্রশ্ন',
+      shortHeading,
       `(${toBnDigits(paper.shortQuestions.length)}টি প্রশ্ন)`
     );
 
@@ -570,7 +603,7 @@ export async function downloadQuestionPaperPdf(
   // MCQ Questions
   if (paper.mcqQuestions.length > 0) {
     paginator.drawSectionHeader(
-      'গ বিভাগ: বহুনির্বাচনী প্রশ্ন (MCQ)',
+      mcqHeading,
       `(${toBnDigits(paper.mcqQuestions.length)}টি প্রশ্ন)`
     );
 
@@ -645,17 +678,19 @@ export async function downloadQuestionPaperPdf(
     }
   }
 
-  // English Special Items
+  // Specialized Syllabus Items (Bangla 2nd Nirmiti / English 1st & 2nd)
   if (paper.englishItems.length > 0) {
     paginator.drawSectionHeader(
-      'English Special: Grammar & Vocabulary',
-      `(${toBnDigits(paper.englishItems.length)} items)`
+      specialHeading,
+      isBangla2nd
+        ? `(${toBnDigits(paper.englishItems.length)}টি প্রশ্ন)`
+        : `(${toBnDigits(paper.englishItems.length)} items)`
     );
 
     for (const item of paper.englishItems) {
       paginator.ensureSpace(80);
       paginator.drawTextLines(
-        `${item.number}. [${item.category} · ${item.subType} · ${item.difficulty}]  [${item.marks}]`,
+        `${isBangla2nd ? toBnDigits(item.number) : item.number}. [${item.category} · ${item.subType} · ${item.difficulty}]  [${isBangla2nd ? toBnDigits(item.marks) : item.marks}]`,
         {
           fontSize: 18,
           fontWeight: '700',
@@ -694,7 +729,9 @@ export async function downloadQuestionPaperPdf(
       if (showAnswers) {
         paginator.drawHandNote(
           item.handNote,
-          `Answer: ${item.correctAnswer} · বাংলা হ্যান্ড নোট`,
+          isBangla2nd
+            ? `মূল উত্তর: ${item.correctAnswer} · হ্যান্ড নোট সমাধান`
+            : `Answer: ${item.correctAnswer} · বাংলা হ্যান্ড নোট`,
           16
         );
       }
