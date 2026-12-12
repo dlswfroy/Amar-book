@@ -1,0 +1,220 @@
+const SUB_MAP: Record<string, string> = {
+  '0': '₀', '1': '₁', '2': '₂', '3': '₃', '4': '₄',
+  '5': '₅', '6': '₆', '7': '₇', '8': '₈', '9': '₉',
+  '+': '₊', '-': '₋', '=': '₌', '(': '₍', ')': '₎',
+  a: 'ₐ', e: 'ₑ', o: 'ₒ', x: 'ₓ', h: 'ₕ', k: 'ₖ', l: 'ₗ', m: 'ₘ', n: 'ₙ', p: 'ₚ', s: 'ₛ', t: 'ₜ',
+};
+
+const SUP_MAP: Record<string, string> = {
+  '0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴',
+  '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹',
+  '+': '⁺', '-': '⁻', '=': '⁼', '(': '⁽', ')': '⁾',
+  n: 'ⁿ', i: 'ⁱ',
+};
+
+function readBalancedBraces(str: string, openIdx: number): { content: string; nextIdx: number } | null {
+  if (str[openIdx] !== '{') return null;
+  let depth = 0;
+  for (let i = openIdx; i < str.length; i++) {
+    if (str[i] === '{') depth++;
+    else if (str[i] === '}') {
+      depth--;
+      if (depth === 0) {
+        return {
+          content: str.slice(openIdx + 1, i),
+          nextIdx: i + 1,
+        };
+      }
+    }
+  }
+  return null;
+}
+
+function replaceCommandWithTwoArgs(
+  input: string,
+  cmd: string,
+  formatter: (arg1: string, arg2: string) => string
+): string {
+  let out = input;
+  let safety = 0;
+  while (safety < 40) {
+    const idx = out.indexOf(cmd);
+    if (idx === -1) break;
+    let pos = idx + cmd.length;
+    while (pos < out.length && out[pos] === ' ') pos++;
+    const first = readBalancedBraces(out, pos);
+    if (!first) break;
+    let pos2 = first.nextIdx;
+    while (pos2 < out.length && out[pos2] === ' ') pos2++;
+    const second = readBalancedBraces(out, pos2);
+    if (!second) break;
+    const replacement = formatter(first.content, second.content);
+    out = out.slice(0, idx) + replacement + out.slice(second.nextIdx);
+    safety++;
+  }
+  return out;
+}
+
+function replaceCommandWithOneArg(
+  input: string,
+  cmd: string,
+  formatter: (arg: string) => string
+): string {
+  let out = input;
+  let safety = 0;
+  while (safety < 40) {
+    const idx = out.indexOf(cmd);
+    if (idx === -1) break;
+    let pos = idx + cmd.length;
+    while (pos < out.length && out[pos] === ' ') pos++;
+    const arg = readBalancedBraces(out, pos);
+    if (!arg) break;
+    const replacement = formatter(arg.content);
+    out = out.slice(0, idx) + replacement + out.slice(arg.nextIdx);
+    safety++;
+  }
+  return out;
+}
+
+export function normalizeLiteralNewlines(text: string): string {
+  if (!text) return '';
+  return text
+    .replace(/\r\n/g, '\n')
+    .replace(/\\r\\n/g, '\n')
+    .replace(/\\n(?!(?:eq?|u|abla|eg|ot(?:in)?|i|less|gtr|leq|geq|atural|ewline)\b)/g, '\n');
+}
+
+export function cleanLatexToUnicode(text: string): string {
+  if (!text) return '';
+
+  let s = normalizeLiteralNewlines(text)
+    .replace(/\$\$([\s\S]+?)\$\$/g, '$1')
+    .replace(/\$([^$\n]+?)\$/g, '$1')
+    .replace(/\\\\/g, '\n')
+    .replace(/\\begin\{[^}]+\}|\\end\{[^}]+\}/g, '');
+
+  // Handle nested \frac, \dfrac, \tfrac, \sqrt, \text, \operatorname
+  s = replaceCommandWithTwoArgs(s, '\\dfrac', (a, b) => {
+    const aa = a.trim().length > 2 && /[+\-*/]/.test(a) ? `(${a.trim()})` : a.trim();
+    const bb = b.trim().length > 2 && /[+\-*/]/.test(b) ? `(${b.trim()})` : b.trim();
+    return `${aa}/${bb}`;
+  });
+  s = replaceCommandWithTwoArgs(s, '\\tfrac', (a, b) => `${a.trim()}/${b.trim()}`);
+  s = replaceCommandWithTwoArgs(s, '\\frac', (a, b) => {
+    const aa = a.trim().length > 2 && /[+\-*/]/.test(a) ? `(${a.trim()})` : a.trim();
+    const bb = b.trim().length > 2 && /[+\-*/]/.test(b) ? `(${b.trim()})` : b.trim();
+    return `${aa}/${bb}`;
+  });
+  s = replaceCommandWithOneArg(s, '\\sqrt', (a) => `√(${a.trim()})`);
+  s = replaceCommandWithOneArg(s, '\\operatorname', (a) => `${a.trim()} `);
+  s = replaceCommandWithOneArg(s, '\\text', (a) => a);
+  s = replaceCommandWithOneArg(s, '\\mathrm', (a) => a);
+  s = replaceCommandWithOneArg(s, '\\mathbf', (a) => a);
+
+  // Also fix malformed \fracx or similar if AI missed braces
+  s = s.replace(/\\frac([a-zA-Z0-9²³]+)/g, '$1');
+
+  // Named math & trig functions
+  s = s
+    .replace(/\\(sin|cos|tan|cot|sec|csc|cosec|log|ln|lim|max|min|det|deg)\b/g, '$1')
+    .replace(/\\left\s*([(\[{|])/g, '$1')
+    .replace(/\\right\s*([)\]}|])/g, '$1')
+    .replace(/\\left\.|\\right\./g, '')
+    .replace(/\\(quad|qquad|,|;|!)/g, ' ')
+    .replace(/\\times/g, '×')
+    .replace(/\\cdot/g, '·')
+    .replace(/\\div/g, '÷')
+    .replace(/\\pm/g, '±')
+    .replace(/\\mp/g, '∓')
+    .replace(/\\propto/g, '∝')
+    .replace(/\\rightarrow|\\longrightarrow|\\to\b/g, '→')
+    .replace(/\\leftarrow|\\longleftarrow/g, '←')
+    .replace(/\\Rightarrow/g, '⇒')
+    .replace(/\\Leftrightarrow/g, '⇔')
+    .replace(/\\rightleftharpoons/g, '⇌')
+    .replace(/\\approx/g, '≈')
+    .replace(/\\equiv/g, '≡')
+    .replace(/\\neq|\\ne\b/g, '≠')
+    .replace(/\\leq|\\le\b/g, '≤')
+    .replace(/\\geq|\\ge\b/g, '≥')
+    .replace(/\\therefore/g, '∴')
+    .replace(/\\because/g, '∵')
+    .replace(/\\infty/g, '∞')
+    .replace(/\\degree|\^\\circ|\\circ/g, '°')
+    .replace(/\\theta/g, 'θ')
+    .replace(/\\alpha/g, 'α')
+    .replace(/\\beta/g, 'β')
+    .replace(/\\gamma/g, 'γ')
+    .replace(/\\delta/g, 'δ')
+    .replace(/\\Delta/g, 'Δ')
+    .replace(/\\pi/g, 'π')
+    .replace(/\\phi/g, 'φ')
+    .replace(/\\sigma/g, 'σ')
+    .replace(/\\omega/g, 'ω')
+    .replace(/\\Omega/g, 'Ω')
+    .replace(/\\mu/g, 'μ')
+    .replace(/\\lambda/g, 'λ')
+    .replace(/\\rho/g, 'ρ')
+    .replace(/\\eta/g, 'η')
+    .replace(/\\angle/g, '∠')
+    .replace(/\\triangle/g, '△')
+    .replace(/\\perp/g, '⊥')
+    .replace(/\\parallel/g, '∥')
+    // Handle ^ and _ scripts
+    .replace(/\^\{([^}]+)\}/g, (_m, g1) =>
+      String(g1)
+        .split('')
+        .map((c) => SUP_MAP[c] ?? c)
+        .join('')
+    )
+    .replace(/\^([0-9ni])/g, (_m, d) => SUP_MAP[d] ?? `^${d}`)
+    .replace(/_\{([^}]+)\}/g, (_m, g1) =>
+      String(g1)
+        .split('')
+        .map((c) => SUB_MAP[c] ?? c)
+        .join('')
+    )
+    .replace(/_([0-9])/g, (_m, d) => SUB_MAP[d] ?? `_${d}`)
+    // Add clean spacing between function name and Greek/variable when concatenated (e.g. secθ -> sec θ)
+    .replace(/\b(sin|cos|tan|cot|sec|csc|cosec|log|ln)(θ|α|β|γ|φ|A|B|C|x|y)/g, '$1 $2')
+    .replace(/\b(sin|cos|tan|cot|sec|csc|cosec)(²|³)(θ|α|β|γ|φ|A|B|C|x|y)/g, '$1$2 $3')
+    // Strip any leftover backslashes before commands or stray braces
+    .replace(/\\([a-zA-Z]+)/g, '$1')
+    .replace(/[{}]/g, '')
+    .replace(/ {2,}/g, ' ');
+
+  return s.trim();
+}
+
+export function formatStepLines(text: string): string {
+  if (!text) return '';
+  let s = normalizeLiteralNewlines(text);
+
+  s = s
+    .replace(/।\s*(?=আমরা জানি|দেওয়া আছে|প্রদত্ত|ধাপ\s*[০-৯0-9]+|বা,|সুতরাং|অতএব|এখন|আবার|তাই|যেহেতু|বামপক্ষ|ডানপক্ষ|উত্তর[:ঃ]|উভয়পক্ষ|প্রশ্নমতে|শর্তমতে)/g, '।\n')
+    .replace(/([0-9a-zA-Z)θ²³x।$}])\s+(?=বা,\s)/g, '$1\n')
+    .replace(/([।;])\s*(?=ধাপ\s*[০-৯0-9]+\s*[:ঃ])/g, '$1\n')
+    .replace(/\s+(?=বামপক্ষ\s*=|ডানপক্ষ\s*=|L\.H\.S\s*=|R\.H\.S\s*=|∴|অতএব,|সুতরাং,)/g, '\n');
+
+  // Split long multi-equals proof lines (e.g. বামপক্ষ = A = B = C = D) vertically
+  s = s
+    .split('\n')
+    .map((line) => {
+      const trimmed = line.trim();
+      const isProofLine = /^(বামপক্ষ|ডানপক্ষ|L\.H\.S|R\.H\.S)\s*=/.test(trimmed);
+      if (isProofLine) {
+        const parts = trimmed.split(/\s+=\s+/);
+        if (parts.length >= 4) {
+          return `${parts[0]} = ${parts[1]}\n${parts
+            .slice(2)
+            .map((p) => `= ${p}`)
+            .join('\n')}`;
+        }
+      }
+      return trimmed;
+    })
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n');
+
+  return s.trim();
+}
