@@ -295,14 +295,75 @@ function parseJsonSafe(rawText: string) {
     .replace(/^```\s*/i, '')
     .replace(/```$/i, '')
     .trim();
-  return JSON.parse(cleaned);
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    const escaped = cleaned.replace(/\\(?!["\\/bfnrtu])/g, '\\\\');
+    return JSON.parse(escaped);
+  }
+}
+
+function sanitizeLatexControlChars(text: string): string {
+  if (!text) return '';
+  return text
+    .replace(/\r\n/g, '\n')
+    .replace(/\r(?=[a-zA-Z])/g, '\\r')
+    .replace(/\r/g, '\n')
+    .replace(/\u000c(?=[a-zA-Z])/g, '\\f')
+    .replace(/\u0008(?=[a-zA-Z])/g, '\\b')
+    .replace(/\t(?=(?:ext|imes|heta|an|frac|dfrac|riangle|herefore|o\b|op|au|ilde|iny|hick))/g, '\\t');
 }
 
 function cleanHandNoteText(raw: unknown): string {
-  return String(raw || '')
+  let s = sanitizeLatexControlChars(String(raw || ''))
     .replace(/\\r\\n/g, '\n')
     .replace(/\\n(?!(?:eq?|u|abla|eg|ot(?:in)?|i|less|gtr|leq|geq|atural|ewline)\b)/g, '\n')
-    .trim();
+    .replace(/(?<![a-zA-Z\\])ight(?=\s*[)\]}|.])/g, '\\right')
+    .replace(/(?<![a-zA-Z\\])ightarrow\b/g, '\\rightarrow');
+
+  s = s.replace(/\$\$[\s\S]+?\$\$|\$[^$\n]+?\$/g, (mathSeg) =>
+    mathSeg
+      .replace(/(?<![a-zA-Z\\])ho\b/g, '\\rho')
+      .replace(/(?<![a-zA-Z\\])rac(?=\s*\{)/g, '\\frac')
+      .replace(/(?<![a-zA-Z\\])heta\b/g, '\\theta')
+      .replace(/(?<![a-zA-Z\\])imes\b/g, '\\times')
+      .replace(/(?<![a-zA-Z\\])ext(?=\s*\{)/g, '\\text')
+      .replace(/(?<![a-zA-Z\\])riangle\b/g, '\\triangle')
+      .replace(/(?<![a-zA-Z\\])herefore\b/g, '\\therefore')
+      .replace(/_([0-9]{2,})/g, '_{$1}')
+      .replace(/\^([0-9]{2,})/g, '^{$1}')
+  );
+
+  return s.trim();
+}
+
+function isValidCq(q: any): boolean {
+  return (
+    Boolean(q && typeof q.stem === 'string' && q.stem.trim()) &&
+    Array.isArray(q.subQuestions) &&
+    q.subQuestions.length >= 4 &&
+    q.subQuestions
+      .slice(0, 4)
+      .every((sq: any) => sq && typeof sq.question === 'string' && sq.question.trim())
+  );
+}
+
+function isValidShort(q: any): boolean {
+  return Boolean(q && typeof q.question === 'string' && q.question.trim());
+}
+
+function isValidMcq(q: any): boolean {
+  return Boolean(
+    q &&
+      typeof q.question === 'string' &&
+      q.question.trim() &&
+      Array.isArray(q.options) &&
+      q.options.length >= 4
+  );
+}
+
+function isValidEng(item: any): boolean {
+  return Boolean(item && typeof item.promptText === 'string' && item.promptText.trim());
 }
 
 function formatHandNoteObject(raw: any) {
@@ -332,15 +393,22 @@ function isTransientError(err: unknown): boolean {
 async function generateWithFallback(
   ai: GoogleGenAI,
   contents: string,
-  systemInstruction: string
+  systemInstruction: string,
+  fastMode = true
 ) {
   // Prioritize gemini-3.5-flash-lite (zero thinking overhead) for ultra-fast parallel generation
-  const attempts: Array<{ model: string; thinkingLevel?: ThinkingLevel; delayMs: number }> = [
-    { model: 'gemini-3.5-flash-lite', delayMs: 0 },
-    { model: 'gemini-3.5-flash-lite', delayMs: 450 },
-    { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, delayMs: 700 },
-    { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, delayMs: 1400 },
-  ];
+  const attempts: Array<{ model: string; thinkingLevel?: ThinkingLevel; delayMs: number }> = fastMode
+    ? [
+        { model: 'gemini-3.5-flash-lite', delayMs: 0 },
+        { model: 'gemini-3.5-flash-lite', delayMs: 450 },
+        { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, delayMs: 700 },
+        { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, delayMs: 1400 },
+      ]
+    : [
+        { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, delayMs: 0 },
+        { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, delayMs: 800 },
+        { model: 'gemini-3.5-flash-lite', delayMs: 800 },
+      ];
 
   let lastErr: unknown;
   for (const attempt of attempts) {
@@ -522,12 +590,12 @@ export default async function handler(req: any, res: any) {
 
     const ai = getAiClient();
 
-    // Build parallel sub-chunks so even large batches generate fast in parallel
+    // Build parallel sub-chunks (max 2 CQs per call so all 4 sub-questions ক, খ, গ, ঘ and exact CQ counts are never truncated)
     const chunks: ChunkSpec[] = [];
-    if (cqCount <= 4 && shortCount <= 10 && mcqCount <= 15 && effectiveEnglishItems <= 15 && totalQuestions <= 20) {
+    if (cqCount <= 2 && shortCount <= 10 && mcqCount <= 15 && effectiveEnglishItems <= 15 && totalQuestions <= 15) {
       chunks.push({ cqCount, shortCount, mcqCount, englishItemCount: effectiveEnglishItems });
     } else {
-      for (const c of splitCount(cqCount, 4)) {
+      for (const c of splitCount(cqCount, 2)) {
         chunks.push({ cqCount: c, shortCount: 0, mcqCount: 0, englishItemCount: 0 });
       }
       for (const s of splitCount(shortCount, 10)) {
@@ -562,9 +630,9 @@ export default async function handler(req: any, res: any) {
    - shortQuestions ও mcqQuestions (সংখ্যা > ০ হলে): Grammar অনুশীলনের প্রশ্ন সম্পূর্ণ ইংরেজিতে দেবে।`
           : paperPattern === 'bangla_1st'
             ? `৫. বাংলা ১ম পত্রের সিলেবাস কাঠামো:
-   - সৃজনশীল প্রশ্ন (cqQuestions): নির্বাচিত গদ্য/কবিতা/সহপাঠের মূলভাব ও শিখনফলের সাথে সামঞ্জস্যপূর্ণ মৌলিক উদ্দীপক (stem) এবং ক (১), খ (২), গ (৩), ঘ (৪) — ৪টি উপ-প্রশ্ন শুদ্ধ বাংলায় তৈরি করবে।
+   - সৃজনশীল প্রশ্ন (cqQuestions): নির্বাচিত গদ্য/কবিতা/সহপাঠের মূলভাব ও শিখনফলের সাথে সামঞ্জস্যপূর্ণ মৌলিক উদ্দীপক (stem) এবং অবশ্যই ঠিক ৪টি উপ-প্রশ্ন ক (১), খ (২), গ (৩), ঘ (৪) শুদ্ধ বাংলায় তৈরি করবে।
    - shortQuestions ও mcqQuestions: নির্বাচিত পাঠ্যবইয়ের গদ্য/কবিতা/সহপাঠ থেকে মানসম্মত সংক্ষিপ্ত ও বহুনির্বাচনী প্রশ্ন তৈরি করবে।`
-            : `৫. সৃজনশীল প্রশ্ন (CQ): প্রতিটি সৃজনশীল প্রশ্নে একটি মৌলিক উদ্দীপক (stem) এবং ক (১), খ (২), গ (৩), ঘ (৪) — ৪টি উপ-প্রশ্ন থাকবে।`;
+            : `৫. সৃজনশীল প্রশ্ন (CQ): গণিতসহ সকল বিষয়ে প্রতিটি সৃজনশীল প্রশ্নে অবশ্যই একটি মৌলিক উদ্দীপক (stem) এবং ঠিক ৪টি সম্পূর্ণ উপ-প্রশ্ন (ক: ১ নম্বর, খ: ২ নম্বর, গ: ৩ নম্বর, ঘ: ৪ নম্বর) থাকবে — কখনোই ৩টি উপ-প্রশ্ন (ক, খ, গ) দিয়ে শেষ করবে না এবং অনুরোধকৃত ঠিক সংখ্যক সৃজনশীল প্রশ্ন দেবে।`;
 
     const systemInstruction = `তুমি বাংলাদেশের জাতীয় শিক্ষাক্রম ও পাঠ্যপুস্তক বোর্ড (NCTB) অনুমোদিত একজন অভিজ্ঞ পাঠ্যক্রম বিশেষজ্ঞ, প্রশ্নপ্রণেতা ও জনপ্রিয় হ্যান্ড-নোট লেখক।
 
@@ -584,7 +652,7 @@ export default async function handler(req: any, res: any) {
     }
 ৪. সমীকরণ: ${
       enableEquations
-        ? `গণিত ও বিজ্ঞানের সূত্র ও সমীকরণ $...$ LaTeX ফরম্যাটে লিখবে।`
+        ? `গণিত ও বিজ্ঞানের সূত্র ও সমীকরণ $...$ LaTeX ফরম্যাটে লিখবে। JSON স্ট্রিংয়ের ভেতরে প্রতিটি LaTeX ব্যাকস্ল্যাশ অবশ্যই ডাবল ব্যাকস্ল্যাশ দিয়ে লিখবে (যেমন \\\\frac, \\\\left, \\\\right, \\\\rho, \\\\theta, \\\\times) এবং দুই বা ততোধিক অঙ্কের subscript/superscript অবশ্যই বন্ধনীতে দেবে (যেমন \\\\log_{10}, \\\\log_{27}, 10^{12})।`
         : `গাণিতিক চিহ্ন স্পষ্টভাবে লিখবে।`
     }
 ${syllabusStructureRule}
@@ -596,35 +664,65 @@ ${syllabusStructureRule}
     }`;
 
     const chunkOutputs = await runPool(chunks, 10, async (chunk, cIdx) => {
-      const chunkTotal = chunk.cqCount + chunk.shortCount + chunk.mcqCount + chunk.englishItemCount;
-      const chunkSplit = calculateDifficultySplit(chunkTotal);
-      const chunkPool =
-        (allowedDiagramTypes.has('cq') ? chunk.cqCount : 0) +
-        (allowedDiagramTypes.has('short') ? chunk.shortCount : 0) +
-        (allowedDiagramTypes.has('mcq') ? chunk.mcqCount : 0);
-      const chunkMinDiagrams =
-        !enableDiagrams || chunkPool === 0
-          ? 0
-          : isScience
-            ? Math.min(chunkPool, Math.max(1, Math.ceil(chunkTotal * 0.3)))
-            : Math.min(chunkPool, Math.max(1, Math.round(chunkPool * 0.3)));
+      const collectedCqs: any[] = [];
+      const fallbackCqs: any[] = [];
+      const collectedShorts: any[] = [];
+      const collectedMcqs: any[] = [];
+      const collectedEngs: any[] = [];
+      let chunkCurriculumNote = '';
 
-      const batchHint =
-        externalTotalBatches > 1 || totalChunks > 1
-          ? `\n- বৈচিত্র্য নির্দেশনা: এটি সেটের অংশ (${
-              externalTotalBatches > 1 ? `ব্যাচ ${externalBatchIndex}/${externalTotalBatches}, ` : ''
-            }অংশ ${cIdx + 1}/${totalChunks})। অধ্যায়ের ভিন্ন ভিন্ন টপিক, উদাহরণ ও দৃষ্টিকোণ থেকে সম্পূর্ণ নতুন ও মৌলিক প্রশ্ন তৈরি করো যাতে কোনো প্রশ্নের পুনরাবৃত্তি না হয়।`
-          : '';
+      for (let attemptIdx = 0; attemptIdx < 3; attemptIdx++) {
+        const reqCq = attemptIdx === 0 ? chunk.cqCount : Math.max(0, chunk.cqCount - collectedCqs.length);
+        const reqShort =
+          attemptIdx === 0 ? chunk.shortCount : Math.max(0, chunk.shortCount - collectedShorts.length);
+        const reqMcq =
+          attemptIdx === 0 ? chunk.mcqCount : Math.max(0, chunk.mcqCount - collectedMcqs.length);
+        const reqEng =
+          attemptIdx === 0
+            ? usesSpecialItems
+              ? chunk.englishItemCount
+              : 0
+            : Math.max(0, (usesSpecialItems ? chunk.englishItemCount : 0) - collectedEngs.length);
 
-      const specialItemsPromptLine = usesSpecialItems && chunk.englishItemCount > 0
-        ? isBangla2nd
-          ? `* নির্মিতি ও ব্যাকরণ প্রয়োগমূলক আইটেম (englishItems): ঠিক ${chunk.englishItemCount}টি (ফোকাস: ${englishFocus}, টপিক: ${englishTopics.length > 0 ? englishTopics.join(', ') : 'অনুচ্ছেদ, সারাংশ/সারমর্ম, ভাবসম্প্রসারণ, পত্র, প্রতিবেদন, রচনা'})`
-          : isEnglish1st
-            ? `* ইংরেজি ১ম পত্র Reading ও Writing আইটেম (englishItems): ঠিক ${chunk.englishItemCount}টি (ফোকাস: ${englishFocus}, টপিক: ${englishTopics.length > 0 ? englishTopics.join(', ') : 'Seen/Unseen Passage, Gap Filling, Matching, Summarizing, Paragraph, Story, Email/Letter, Dialogue'})`
-            : `* ইংরেজি ২য় পত্র Grammar ও Composition আইটেম (englishItems): ঠিক ${chunk.englishItemCount}টি (ফোকাস: ${englishFocus}, টপিক: ${englishTopics.length > 0 ? englishTopics.join(', ') : 'Gap Filling, Right Form of Verbs, Narration, Changing Sentences, Tag Questions, CV/Letter/Paragraph'})`
-        : '* englishItems: খালি অ্যারে [] রাখো।';
+        if (attemptIdx > 0 && reqCq === 0 && reqShort === 0 && reqMcq === 0 && reqEng === 0) {
+          break;
+        }
 
-      const userPrompt = `নিচের বিবরণ অনুযায়ী প্রশ্নপত্র ও হ্যান্ড-নোট তৈরি করো:
+        const chunkTotal = reqCq + reqShort + reqMcq + reqEng;
+        const chunkSplit = calculateDifficultySplit(chunkTotal);
+        const chunkPool =
+          (allowedDiagramTypes.has('cq') ? reqCq : 0) +
+          (allowedDiagramTypes.has('short') ? reqShort : 0) +
+          (allowedDiagramTypes.has('mcq') ? reqMcq : 0);
+        const chunkMinDiagrams =
+          !enableDiagrams || chunkPool === 0
+            ? 0
+            : isScience
+              ? Math.min(chunkPool, Math.max(1, Math.ceil(chunkTotal * 0.3)))
+              : Math.min(chunkPool, Math.max(1, Math.round(chunkPool * 0.3)));
+
+        const batchHint =
+          externalTotalBatches > 1 || totalChunks > 1 || attemptIdx > 0
+            ? `\n- বৈচিত্র্য নির্দেশনা: এটি সেটের অংশ (${
+                externalTotalBatches > 1 ? `ব্যাচ ${externalBatchIndex}/${externalTotalBatches}, ` : ''
+              }অংশ ${cIdx + 1}/${totalChunks}${attemptIdx > 0 ? `, পূরণ ধাপ ${attemptIdx}` : ''})। অধ্যায়ের ভিন্ন ভিন্ন টপিক, উদাহরণ ও দৃষ্টিকোণ থেকে সম্পূর্ণ নতুন ও মৌলিক প্রশ্ন তৈরি করো যাতে কোনো প্রশ্নের পুনরাবৃত্তি না হয়।`
+            : '';
+
+        const retryNotice =
+          attemptIdx > 0
+            ? `\n- জরুরি সংশোধন: আগের ধাপে কিছু প্রশ্ন বা সৃজনশীলের ৪র্থ উপ-প্রশ্ন (ঘ) বাদ পড়েছিল। এবার অবশ্যই অনুরোধকৃত ঠিক সংখ্যক প্রশ্ন ও প্রতিটি সৃজনশীলে সম্পূর্ণ ৪টি উপ-প্রশ্ন (ক, খ, গ, ঘ) দেবে।`
+            : '';
+
+        const specialItemsPromptLine =
+          usesSpecialItems && reqEng > 0
+            ? isBangla2nd
+              ? `* নির্মিতি ও ব্যাকরণ প্রয়োগমূলক আইটেম (englishItems): ঠিক ${reqEng}টি (ফোকাস: ${englishFocus}, টপিক: ${englishTopics.length > 0 ? englishTopics.join(', ') : 'অনুচ্ছেদ, সারাংশ/সারমর্ম, ভাবসম্প্রসারণ, পত্র, প্রতিবেদন, রচনা'})`
+              : isEnglish1st
+                ? `* ইংরেজি ১ম পত্র Reading ও Writing আইটেম (englishItems): ঠিক ${reqEng}টি (ফোকাস: ${englishFocus}, টপিক: ${englishTopics.length > 0 ? englishTopics.join(', ') : 'Seen/Unseen Passage, Gap Filling, Matching, Summarizing, Paragraph, Story, Email/Letter, Dialogue'})`
+                : `* ইংরেজি ২য় পত্র Grammar ও Composition আইটেম (englishItems): ঠিক ${reqEng}টি (ফোকাস: ${englishFocus}, টপিক: ${englishTopics.length > 0 ? englishTopics.join(', ') : 'Gap Filling, Right Form of Verbs, Narration, Changing Sentences, Tag Questions, CV/Letter/Paragraph'})`
+            : '* englishItems: খালি অ্যারে [] রাখো।';
+
+        const userPrompt = `নিচের বিবরণ অনুযায়ী প্রশ্নপত্র ও হ্যান্ড-নোট তৈরি করো:
 
 - শ্রেণি: ${classLevel}
 - বিষয় / পত্র: ${subject}
@@ -632,21 +730,87 @@ ${syllabusStructureRule}
 - প্রশ্ন সেট: ${setCode}
 - পরীক্ষার নাম: ${examTitle}
 - ঠিক যতগুলো প্রশ্ন তৈরি করতে হবে:
-  * সৃজনশীল প্রশ্ন (cqQuestions): ঠিক ${chunk.cqCount}টি${!allowsCq ? ' (এই বিষয়ে সৃজনশীল হয় না, তাই অবশ্যই খালি [] রাখবে)' : ''}
-  * সংক্ষিপ্ত প্রশ্ন (shortQuestions): ঠিক ${chunk.shortCount}টি
-  * বহুনির্বাচনী প্রশ্ন (mcqQuestions): ঠিক ${chunk.mcqCount}টি
+  * সৃজনশীল প্রশ্ন (cqQuestions): ঠিক ${reqCq}টি${!allowsCq ? ' (এই বিষয়ে সৃজনশীল হয় না, তাই অবশ্যই খালি [] রাখবে)' : reqCq > 0 ? ' (প্রতিটি সৃজনশীলে অবশ্যই ৪টি উপ-প্রশ্ন ক, খ, গ, ঘ থাকতে হবে — ৩টি নয়)' : ''}
+  * সংক্ষিপ্ত প্রশ্ন (shortQuestions): ঠিক ${reqShort}টি
+  * বহুনির্বাচনী প্রশ্ন (mcqQuestions): ঠিক ${reqMcq}টি
   ${specialItemsPromptLine}
 - কাঠিন্য বণ্টন: সহজ ${chunkSplit.easy}টি, মধ্যমান ${chunkSplit.medium}টি, কঠিন ${chunkSplit.hard}টি।
-${chunkMinDiagrams > 0 ? `- ডায়াগ্রাম: অন্তত ${chunkMinDiagrams}টি প্রশ্নে svgDiagram দাও (${diagramTypeLabels.join(', ')})।` : '- ডায়াগ্রাম: svgDiagram খালি "" রাখো।'}${batchHint}${customInstructions ? `\n- অতিরিক্ত নির্দেশনা: ${customInstructions}` : ''}
+${chunkMinDiagrams > 0 ? `- ডায়াগ্রাম: অন্তত ${chunkMinDiagrams}টি প্রশ্নে svgDiagram দাও (${diagramTypeLabels.join(', ')})।` : '- ডায়াগ্রাম: svgDiagram খালি "" রাখো।'}${batchHint}${retryNotice}${customInstructions ? `\n- অতিরিক্ত নির্দেশনা: ${customInstructions}` : ''}
 
 সব JSON ফিল্ড যথাযথভাবে পূরণ করো।`;
 
-      const response = await generateWithFallback(ai, userPrompt, systemInstruction);
-      const rawText = response.text;
-      if (!rawText) {
-        throw new ServiceError(500, 'AI থেকে কোনো উত্তর পাওয়া যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।');
+        const response = await generateWithFallback(
+          ai,
+          userPrompt,
+          systemInstruction,
+          attemptIdx < 2
+        );
+        const rawText = response.text;
+        if (!rawText) {
+          if (attemptIdx === 0) {
+            throw new ServiceError(500, 'AI থেকে কোনো উত্তর পাওয়া যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।');
+          }
+          continue;
+        }
+
+        const parsed = parseJsonSafe(rawText);
+        if (!chunkCurriculumNote && parsed?.curriculumNote) {
+          chunkCurriculumNote = String(parsed.curriculumNote);
+        }
+
+        if (reqCq > 0 && Array.isArray(parsed?.cqQuestions)) {
+          for (const q of parsed.cqQuestions) {
+            if (collectedCqs.length >= chunk.cqCount) break;
+            if (isValidCq(q)) {
+              collectedCqs.push(q);
+            } else if (
+              q &&
+              typeof q.stem === 'string' &&
+              q.stem.trim() &&
+              Array.isArray(q.subQuestions) &&
+              q.subQuestions.length > 0
+            ) {
+              fallbackCqs.push(q);
+            }
+          }
+        }
+        if (reqShort > 0 && Array.isArray(parsed?.shortQuestions)) {
+          for (const q of parsed.shortQuestions) {
+            if (collectedShorts.length >= chunk.shortCount) break;
+            if (isValidShort(q)) collectedShorts.push(q);
+          }
+        }
+        if (reqMcq > 0 && Array.isArray(parsed?.mcqQuestions)) {
+          for (const q of parsed.mcqQuestions) {
+            if (collectedMcqs.length >= chunk.mcqCount) break;
+            if (isValidMcq(q)) collectedMcqs.push(q);
+          }
+        }
+        if (reqEng > 0 && Array.isArray(parsed?.englishItems)) {
+          for (const item of parsed.englishItems) {
+            if (collectedEngs.length >= chunk.englishItemCount) break;
+            if (isValidEng(item)) collectedEngs.push(item);
+          }
+        }
       }
-      return { parsed: parseJsonSafe(rawText), chunk, chunkSplit };
+
+      if (collectedCqs.length < chunk.cqCount && fallbackCqs.length > 0) {
+        for (const fq of fallbackCqs) {
+          if (collectedCqs.length >= chunk.cqCount) break;
+          collectedCqs.push(fq);
+        }
+      }
+
+      return {
+        parsed: {
+          curriculumNote: chunkCurriculumNote,
+          cqQuestions: collectedCqs,
+          shortQuestions: collectedShorts,
+          mcqQuestions: collectedMcqs,
+          englishItems: collectedEngs,
+        },
+        chunk,
+      };
     });
 
     const nowTs = Date.now();
@@ -678,7 +842,7 @@ ${chunkMinDiagrams > 0 ? `- ডায়াগ্রাম: অন্তত ${chunk
           stem: cleanHandNoteText(q.stem),
           diagramCaption: svgDiagram ? String(q.diagramCaption || `চিত্র: ${chapter}`) : undefined,
           svgDiagram,
-          subQuestions: (Array.isArray(q.subQuestions) ? q.subQuestions : []).map(
+          subQuestions: (Array.isArray(q.subQuestions) ? q.subQuestions : []).slice(0, 4).map(
             (sq: any, sIdx: number) => {
               const labels = ['ক', 'খ', 'গ', 'ঘ'] as const;
               const levels = ['জ্ঞানমূলক', 'অনুধাবনমূলক', 'প্রয়োগমূলক', 'উচ্চতর দক্ষতা'] as const;

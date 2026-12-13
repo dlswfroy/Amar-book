@@ -397,7 +397,7 @@ export default function App() {
 
     try {
       const isSingleFastBatch =
-        effectiveCq <= 8 &&
+        effectiveCq <= 4 &&
         req.shortCount <= 20 &&
         req.mcqCount <= 25 &&
         effectiveSpecial <= 20 &&
@@ -421,7 +421,7 @@ export default function App() {
         englishItemCount: number;
       };
       const batches: BatchCounts[] = [];
-      for (const c of splitBatchCounts(effectiveCq, 8)) {
+      for (const c of splitBatchCounts(effectiveCq, 4)) {
         batches.push({ cqCount: c, shortCount: 0, mcqCount: 0, englishItemCount: 0 });
       }
       for (const s of splitBatchCounts(req.shortCount, 20)) {

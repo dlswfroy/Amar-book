@@ -76,11 +76,59 @@ function replaceCommandWithOneArg(
   return out;
 }
 
-export function normalizeLiteralNewlines(text: string): string {
+/**
+ * Repairs JSON-escaped ASCII control characters (\r, \f, \b, \t) that occur when an AI
+ * emits a single backslash (e.g. \right, \rho, \frac, \theta, \times, \text, \beta) inside JSON.
+ */
+export function sanitizeLatexControlChars(text: string): string {
   if (!text) return '';
   return text
-    .replace(/<br\s*\/?>/gi, '\n')
     .replace(/\r\n/g, '\n')
+    .replace(/\r(?=[a-zA-Z])/g, '\\r')
+    .replace(/\r/g, '\n')
+    .replace(/\u000c(?=[a-zA-Z])/g, '\\f')
+    .replace(/\u0008(?=[a-zA-Z])/g, '\\b')
+    .replace(/\t(?=(?:ext|imes|heta|an|frac|dfrac|riangle|herefore|o\b|op|au|ilde|iny|hick))/g, '\\t');
+}
+
+/**
+ * Repairs common LaTeX defects inside a single math expression ($...$ or $$...$$)
+ * such as stripped control prefixes (`ight)` -> `\right)`, `ho` -> `\rho`),
+ * unbraced multi-digit subscripts/superscripts (`\log_10` -> `\log_{10}`),
+ * and unbalanced `\left` / `\right` delimiters.
+ */
+export function sanitizeMathExpression(expr: string): string {
+  if (!expr) return '';
+  let s = sanitizeLatexControlChars(expr)
+    .replace(/(?<![a-zA-Z\\])ight(?=\s*[)\]}|.])/g, '\\right')
+    .replace(/(?<![a-zA-Z\\])ightarrow\b/g, '\\rightarrow')
+    .replace(/(?<![a-zA-Z\\])ho\b/g, '\\rho')
+    .replace(/(?<![a-zA-Z\\])rac(?=\s*\{)/g, '\\frac')
+    .replace(/(?<![a-zA-Z\\])heta\b/g, '\\theta')
+    .replace(/(?<![a-zA-Z\\])imes\b/g, '\\times')
+    .replace(/(?<![a-zA-Z\\])ext(?=\s*\{)/g, '\\text')
+    .replace(/(?<![a-zA-Z\\])riangle\b/g, '\\triangle')
+    .replace(/(?<![a-zA-Z\\])herefore\b/g, '\\therefore')
+    // Ensure multi-digit subscripts & superscripts without braces parse as a group (e.g. \log_10 -> \log_{10})
+    .replace(/_([0-9]{2,})/g, '_{$1}')
+    .replace(/\^([0-9]{2,})/g, '^{$1}');
+
+  // Balance \left and \right counts so KaTeX never triggers a parse error
+  const leftMatches = s.match(/\\left(?:\s*[(\[{|.]|\\\{)/g) || [];
+  const rightMatches = s.match(/\\right(?:\s*[)\]}|.]|\\\})/g) || [];
+  if (leftMatches.length > rightMatches.length) {
+    s = `${s}${' \\right.'.repeat(leftMatches.length - rightMatches.length)}`;
+  } else if (rightMatches.length > leftMatches.length) {
+    s = `${'\\left. '.repeat(rightMatches.length - leftMatches.length)}${s}`;
+  }
+
+  return s.trim();
+}
+
+export function normalizeLiteralNewlines(text: string): string {
+  if (!text) return '';
+  return sanitizeLatexControlChars(text)
+    .replace(/<br\s*\/?>/gi, '\n')
     .replace(/\\r\\n/g, '\n')
     .replace(/\\n(?!(?:eq?|u|abla|eg|ot(?:in)?|i|less|gtr|leq|geq|atural|ewline)\b)/g, '\n');
 }
@@ -88,7 +136,7 @@ export function normalizeLiteralNewlines(text: string): string {
 export function cleanLatexToUnicode(text: string): string {
   if (!text) return '';
 
-  let s = normalizeLiteralNewlines(text)
+  let s = sanitizeMathExpression(normalizeLiteralNewlines(text))
     .replace(/\$\$([\s\S]+?)\$\$/g, '$1')
     .replace(/\$([^$\n]+?)\$/g, '$1')
     .replace(/\\\\/g, '\n')
@@ -162,19 +210,21 @@ export function cleanLatexToUnicode(text: string): string {
     .replace(/\\perp/g, '⊥')
     .replace(/\\parallel/g, '∥')
     // Handle ^ and _ scripts
-    .replace(/\^\{([^}]+)\}/g, (_m, g1) =>
-      String(g1)
-        .split('')
-        .map((c) => SUP_MAP[c] ?? c)
-        .join('')
-    )
+    .replace(/\^\{([^}]+)\}/g, (_m, g1) => {
+      const inner = String(g1);
+      if ([...inner].every((c) => c in SUP_MAP)) {
+        return [...inner].map((c) => SUP_MAP[c]).join('');
+      }
+      return inner.length === 1 ? `^${inner}` : `^(${inner})`;
+    })
     .replace(/\^([0-9ni])/g, (_m, d) => SUP_MAP[d] ?? `^${d}`)
-    .replace(/_\{([^}]+)\}/g, (_m, g1) =>
-      String(g1)
-        .split('')
-        .map((c) => SUB_MAP[c] ?? c)
-        .join('')
-    )
+    .replace(/_\{([^}]+)\}/g, (_m, g1) => {
+      const inner = String(g1);
+      if ([...inner].every((c) => c in SUB_MAP)) {
+        return [...inner].map((c) => SUB_MAP[c]).join('');
+      }
+      return inner.length === 1 ? `_${inner}` : `_(${inner})`;
+    })
     .replace(/_([0-9])/g, (_m, d) => SUB_MAP[d] ?? `_${d}`)
     // Add clean spacing between function name and Greek/variable when concatenated (e.g. secθ -> sec θ)
     .replace(/\b(sin|cos|tan|cot|sec|csc|cosec|log|ln)(θ|α|β|γ|φ|A|B|C|x|y)/g, '$1 $2')
@@ -182,6 +232,7 @@ export function cleanLatexToUnicode(text: string): string {
     // Strip any leftover backslashes before commands or stray braces
     .replace(/\\([a-zA-Z]+)/g, '$1')
     .replace(/[{}]/g, '')
+    .replace(/\s+\)/g, ')')
     .replace(/ {2,}/g, ' ');
 
   return s.trim();
@@ -206,6 +257,23 @@ function hasTopLevelBengali(chunk: string): boolean {
   return false;
 }
 
+function wrapBareLatexInPlainChunk(chunk: string): string {
+  if (!chunk || !/\\[a-zA-Z]{2,}/.test(chunk)) return chunk;
+  // Split around Bengali prose characters/punctuation runs while keeping bare LaTeX spans together
+  return chunk.replace(
+    /((?:[^\u0980-\u09FF।]*\\[a-zA-Z]{2,}[^\u0980-\u09FF।]*))/g,
+    (seg) => {
+      const m = seg.match(/^(\s*)(.*?)(\s*[।.,;?!]*\s*)$/);
+      if (!m) return seg;
+      const lead = m[1];
+      const core = m[2].trim();
+      const trail = m[3];
+      if (!core || !/\\[a-zA-Z]{2,}/.test(core)) return seg;
+      return `${lead}$${core}$${trail}`;
+    }
+  );
+}
+
 export function repairUnbalancedDollars(input: string): string {
   if (!input) return '';
 
@@ -226,7 +294,7 @@ export function repairUnbalancedDollars(input: string): string {
       }
     }
 
-    // Zero single '$' and no '$$' — check for bare LaTeX equations like "= \frac{1}{\cos\theta}"
+    // Zero single '$' and no '$$' — wrap bare LaTeX expressions
     if (singleDollarIndices.length === 0 && !line.includes('$$')) {
       const trimmed = line.trim();
       const hasLatexCmd = /\\[a-zA-Z]{2,}/.test(trimmed);
@@ -236,10 +304,20 @@ export function repairUnbalancedDollars(input: string): string {
         const punct = m?.[2] || '';
         return `$${core}$${punct}`;
       }
+      if (hasLatexCmd) {
+        return wrapBareLatexInPlainChunk(line);
+      }
       return line;
     }
 
     if (singleDollarIndices.length % 2 === 0) {
+      // Even number of '$' — still repair any bare LaTeX commands outside '$...$'
+      if (/\\[a-zA-Z]{2,}/.test(line)) {
+        return line
+          .split(/(\$\$[\s\S]+?\$\$|\$[^$\n]+?\$)/g)
+          .map((part, idx) => (idx % 2 === 1 ? part : wrapBareLatexInPlainChunk(part)))
+          .join('');
+      }
       return line;
     }
 

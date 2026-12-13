@@ -217,14 +217,46 @@ function parseJsonSafe(rawText: string) {
     .replace(/^```\s*/i, '')
     .replace(/```$/i, '')
     .trim();
-  return JSON.parse(cleaned);
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    const escaped = cleaned.replace(/\\(?!["\\/bfnrtu])/g, '\\\\');
+    return JSON.parse(escaped);
+  }
+}
+
+function sanitizeLatexControlChars(text: string): string {
+  if (!text) return '';
+  return text
+    .replace(/\r\n/g, '\n')
+    .replace(/\r(?=[a-zA-Z])/g, '\\r')
+    .replace(/\r/g, '\n')
+    .replace(/\u000c(?=[a-zA-Z])/g, '\\f')
+    .replace(/\u0008(?=[a-zA-Z])/g, '\\b')
+    .replace(/\t(?=(?:ext|imes|heta|an|frac|dfrac|riangle|herefore|o\b|op|au|ilde|iny|hick))/g, '\\t');
 }
 
 function cleanHandNoteText(raw: unknown): string {
-  return String(raw || '')
+  let s = sanitizeLatexControlChars(String(raw || ''))
     .replace(/\\r\\n/g, '\n')
     .replace(/\\n(?!(?:eq?|u|abla|eg|ot(?:in)?|i|less|gtr|leq|geq|atural|ewline)\b)/g, '\n')
-    .trim();
+    .replace(/(?<![a-zA-Z\\])ight(?=\s*[)\]}|.])/g, '\\right')
+    .replace(/(?<![a-zA-Z\\])ightarrow\b/g, '\\rightarrow');
+
+  s = s.replace(/\$\$[\s\S]+?\$\$|\$[^$\n]+?\$/g, (mathSeg) =>
+    mathSeg
+      .replace(/(?<![a-zA-Z\\])ho\b/g, '\\rho')
+      .replace(/(?<![a-zA-Z\\])rac(?=\s*\{)/g, '\\frac')
+      .replace(/(?<![a-zA-Z\\])heta\b/g, '\\theta')
+      .replace(/(?<![a-zA-Z\\])imes\b/g, '\\times')
+      .replace(/(?<![a-zA-Z\\])ext(?=\s*\{)/g, '\\text')
+      .replace(/(?<![a-zA-Z\\])riangle\b/g, '\\triangle')
+      .replace(/(?<![a-zA-Z\\])herefore\b/g, '\\therefore')
+      .replace(/_([0-9]{2,})/g, '_{$1}')
+      .replace(/\^([0-9]{2,})/g, '^{$1}')
+  );
+
+  return s.trim();
 }
 
 function formatHandNoteObject(raw: any) {
@@ -398,7 +430,7 @@ export default async function handler(req: any, res: any) {
    - explanation: একদম সহজ-সরল ভাষায় ধাপে ধাপে নির্ভুল সমাধান। **অবশ্যই লাইনের নিচে লাইন (Line-by-Line) নিয়ম মানবে**: গণিত বা বিজ্ঞানের সমাধানে প্রতিটি সমীকরণ, "দেওয়া আছে,", "আমরা জানি,", "বা,", "সুতরাং,", "বামপক্ষ =", "ডানপক্ষ =" আলাদা নতুন লাইনে লিখবে—কখনোই এক প্যারাগ্রাফে গাদাগাদি করে লিখবে না এবং লেখার ভেতরে দৃশ্যমান "\\n" অক্ষর রাখবে না।
    - bulletPoints: মনে রাখার ৩-৪টি মূল পয়েন্ট
    - memoryTip: সহজ কৌশল বা টিপস
-৫. গাণিতিক ও বৈজ্ঞানিক সমীকরণ পরিষ্কার LaTeX ফরম্যাটে ($...$) লিখবে (cosec লিখতে \\csc বা cosec ব্যবহার করবে, \\operatorname{...} ব্যবহার করবে না)।
+৫. গাণিতিক ও বৈজ্ঞানিক সমীকরণ পরিষ্কার LaTeX ফরম্যাটে ($...$) লিখবে (JSON-এ ব্যাকস্ল্যাশ ডাবল করবে যেমন \\\\frac, \\\\left, \\\\right এবং multi-digit subscript বন্ধনীতে যেমন \\\\log_{10} লিখবে; cosec লিখতে \\\\csc বা cosec ব্যবহার করবে, \\\\operatorname{...} ব্যবহার করবে না)।
 ৬. ফাইলে কোনো প্রশ্ন বা সমস্যার সাথে জ্যামিতিক/বৈজ্ঞানিক চিত্র বোঝানোর প্রয়োজন হলে svgDiagram-এ পরিষ্কার ও লেবেলযুক্ত <svg viewBox="0 0 420 230" xmlns="http://www.w3.org/2000/svg">...</svg> তৈরি করে দেবে।
 ৭. প্রতিটি প্রশ্নের difficulty ফিল্ডে "সহজ", "মধ্যমান" অথবা "কঠিন" লিখবে।`;
 

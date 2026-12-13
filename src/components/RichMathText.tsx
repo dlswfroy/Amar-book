@@ -1,6 +1,10 @@
 import React from 'react';
 import katex from 'katex';
-import { repairUnbalancedDollars } from '../utils/mathFormat';
+import {
+  cleanLatexToUnicode,
+  repairUnbalancedDollars,
+  sanitizeMathExpression,
+} from '../utils/mathFormat';
 
 interface RichMathTextProps {
   text: string;
@@ -67,20 +71,30 @@ export const RichMathText: React.FC<RichMathTextProps> = ({ text, className = ''
       continue;
     }
 
-    const html = katex.renderToString(seg.content, {
+    const sanitizedExpr = sanitizeMathExpression(seg.content);
+    let html = katex.renderToString(sanitizedExpr, {
       displayMode: seg.type === 'block',
       throwOnError: false,
       strict: false,
       output: 'html',
     });
 
+    const hasParseError = html.includes('katex-error');
+    const fallbackUnicode = hasParseError ? cleanLatexToUnicode(sanitizedExpr) : '';
+
     if (seg.type === 'block') {
       rendered.push(
-        <span
-          key={idx}
-          className="block my-2 overflow-x-auto overflow-y-hidden py-1.5 text-center"
-          dangerouslySetInnerHTML={{ __html: html }}
-        />
+        hasParseError ? (
+          <span key={idx} className="block my-2 text-center font-medium text-slate-900">
+            {fallbackUnicode}
+          </span>
+        ) : (
+          <span
+            key={idx}
+            className="block my-2 overflow-x-auto overflow-y-hidden py-1.5 text-center"
+            dangerouslySetInnerHTML={{ __html: html }}
+          />
+        )
       );
       continue;
     }
@@ -97,7 +111,11 @@ export const RichMathText: React.FC<RichMathTextProps> = ({ text, className = ''
 
     rendered.push(
       <span key={idx} className="inline align-baseline mx-0.5 max-w-full">
-        <span className="inline-block max-w-full align-baseline" dangerouslySetInnerHTML={{ __html: html }} />
+        {hasParseError ? (
+          <span className="inline font-medium text-slate-900">{fallbackUnicode}</span>
+        ) : (
+          <span className="inline-block max-w-full align-baseline" dangerouslySetInnerHTML={{ __html: html }} />
+        )}
         {trailingPunct && <span className="inline">{trailingPunct}</span>}
       </span>
     );
