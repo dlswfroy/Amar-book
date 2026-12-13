@@ -476,9 +476,11 @@ ${customInstructions ? `- ব্যবহারকারীর অতিরি�
           svgDiagram,
           subQuestions: (Array.isArray(q.subQuestions) ? q.subQuestions : []).map(
             (sq: any, sIdx: number) => {
-              const labels = ['ক', 'খ', 'গ', 'ঘ'] as const;
-              const levels = ['জ্ঞানমূলক', 'অনুধাবনমূলক', 'প্রয়োগমূলক', 'উচ্চতর দক্ষতা'] as const;
-              const defaultMarks = [1, 2, 3, 4];
+              const labels = isMath ? (['ক', 'খ', 'গ'] as const) : (['ক', 'খ', 'গ', 'ঘ'] as const);
+              const levels = isMath
+                ? (['জ্ঞানমূলক', 'প্রয়োগমূলক', 'উচ্চতর দক্ষতা'] as const)
+                : (['জ্ঞানমূলক', 'অনুধাবনমূলক', 'প্রয়োগমূলক', 'উচ্চতর দক্ষতা'] as const);
+              const defaultMarks = isMath ? [2, 4, 4] : [1, 2, 3, 4];
               return {
                 label: labels[sIdx] || sq.label || 'ক',
                 cognitiveLevel: levels[sIdx] || sq.cognitiveLevel || 'জ্ঞানমূলক',

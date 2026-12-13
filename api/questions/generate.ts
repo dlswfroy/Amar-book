@@ -337,13 +337,13 @@ function cleanHandNoteText(raw: unknown): string {
   return s.trim();
 }
 
-function isValidCq(q: any): boolean {
+function isValidCq(q: any, requiredSubCount = 4): boolean {
   return (
     Boolean(q && typeof q.stem === 'string' && q.stem.trim()) &&
     Array.isArray(q.subQuestions) &&
-    q.subQuestions.length >= 4 &&
+    q.subQuestions.length >= requiredSubCount &&
     q.subQuestions
-      .slice(0, 4)
+      .slice(0, requiredSubCount)
       .every((sq: any) => sq && typeof sq.question === 'string' && sq.question.trim())
   );
 }
@@ -632,7 +632,9 @@ export default async function handler(req: any, res: any) {
             ? `৫. বাংলা ১ম পত্রের সিলেবাস কাঠামো:
    - সৃজনশীল প্রশ্ন (cqQuestions): নির্বাচিত গদ্য/কবিতা/সহপাঠের মূলভাব ও শিখনফলের সাথে সামঞ্জস্যপূর্ণ মৌলিক উদ্দীপক (stem) এবং অবশ্যই ঠিক ৪টি উপ-প্রশ্ন ক (১), খ (২), গ (৩), ঘ (৪) শুদ্ধ বাংলায় তৈরি করবে।
    - shortQuestions ও mcqQuestions: নির্বাচিত পাঠ্যবইয়ের গদ্য/কবিতা/সহপাঠ থেকে মানসম্মত সংক্ষিপ্ত ও বহুনির্বাচনী প্রশ্ন তৈরি করবে।`
-            : `৫. সৃজনশীল প্রশ্ন (CQ): গণিতসহ সকল বিষয়ে প্রতিটি সৃজনশীল প্রশ্নে অবশ্যই একটি মৌলিক উদ্দীপক (stem) এবং ঠিক ৪টি সম্পূর্ণ উপ-প্রশ্ন (ক: ১ নম্বর, খ: ২ নম্বর, গ: ৩ নম্বর, ঘ: ৪ নম্বর) থাকবে — কখনোই ৩টি উপ-প্রশ্ন (ক, খ, গ) দিয়ে শেষ করবে না এবং অনুরোধকৃত ঠিক সংখ্যক সৃজনশীল প্রশ্ন দেবে।`;
+            : isMath
+              ? `৫. গণিত সৃজনশীল প্রশ্ন (CQ — ৩টি উপ-প্রশ্ন কাঠামো): জাতীয় শিক্ষাক্রম (NCTB) অনুযায়ী গণিত বিষয়ে প্রতিটি সৃজনশীল প্রশ্নে একটি মৌলিক উদ্দীপক (stem) এবং অবশ্যই ঠিক ৩টি উপ-প্রশ্ন থাকবে — ক (২ নম্বর — সহজ), খ (৪ নম্বর — মধ্যমান), গ (৪ নম্বর — কঠিন), মোট ১০ নম্বর। গণিতে কখনোই ৪র্থ উপ-প্রশ্ন (ঘ) দেবে না এবং অনুরোধকৃত ঠিক সংখ্যক সৃজনশীল প্রশ্ন দেবে।`
+              : `৫. সৃজনশীল প্রশ্ন (CQ): প্রতিটি সৃজনশীল প্রশ্নে অবশ্যই একটি মৌলিক উদ্দীপক (stem) এবং ঠিক ৪টি সম্পূর্ণ উপ-প্রশ্ন (ক: ১ নম্বর, খ: ২ নম্বর, গ: ৩ নম্বর, ঘ: ৪ নম্বর) থাকবে — কখনোই ৩টি উপ-প্রশ্ন দিয়ে শেষ করবে না এবং অনুরোধকৃত ঠিক সংখ্যক সৃজনশীল প্রশ্ন দেবে।`;
 
     const systemInstruction = `তুমি বাংলাদেশের জাতীয় শিক্ষাক্রম ও পাঠ্যপুস্তক বোর্ড (NCTB) অনুমোদিত একজন অভিজ্ঞ পাঠ্যক্রম বিশেষজ্ঞ, প্রশ্নপ্রণেতা ও জনপ্রিয় হ্যান্ড-নোট লেখক।
 
@@ -710,7 +712,9 @@ ${syllabusStructureRule}
 
         const retryNotice =
           attemptIdx > 0
-            ? `\n- জরুরি সংশোধন: আগের ধাপে কিছু প্রশ্ন বা সৃজনশীলের ৪র্থ উপ-প্রশ্ন (ঘ) বাদ পড়েছিল। এবার অবশ্যই অনুরোধকৃত ঠিক সংখ্যক প্রশ্ন ও প্রতিটি সৃজনশীলে সম্পূর্ণ ৪টি উপ-প্রশ্ন (ক, খ, গ, ঘ) দেবে।`
+            ? isMath
+              ? `\n- জরুরি সংশোধন: আগের ধাপে অনুরোধকৃত সংখ্যক প্রশ্ন বা গণিত সৃজনশীলের ৩টি উপ-প্রশ্ন (ক, খ, গ) অসম্পূর্ণ ছিল। এবার অবশ্যই অনুরোধকৃত ঠিক সংখ্যক পূর্ণাঙ্গ সৃজনশীল প্রশ্ন ও প্রতিটিতে ঠিক ৩টি উপ-প্রশ্ন (ক: ২ নম্বর, খ: ৪ নম্বর, গ: ৪ নম্বর) দেবে — ঘ দেবে না।`
+              : `\n- জরুরি সংশোধন: আগের ধাপে কিছু প্রশ্ন বা সৃজনশীলের ৪র্থ উপ-প্রশ্ন (ঘ) বাদ পড়েছিল। এবার অবশ্যই অনুরোধকৃত ঠিক সংখ্যক প্রশ্ন ও প্রতিটি সৃজনশীলে সম্পূর্ণ ৪টি উপ-প্রশ্ন (ক, খ, গ, ঘ) দেবে।`
             : '';
 
         const specialItemsPromptLine =
@@ -730,7 +734,7 @@ ${syllabusStructureRule}
 - প্রশ্ন সেট: ${setCode}
 - পরীক্ষার নাম: ${examTitle}
 - ঠিক যতগুলো প্রশ্ন তৈরি করতে হবে:
-  * সৃজনশীল প্রশ্ন (cqQuestions): ঠিক ${reqCq}টি${!allowsCq ? ' (এই বিষয়ে সৃজনশীল হয় না, তাই অবশ্যই খালি [] রাখবে)' : reqCq > 0 ? ' (প্রতিটি সৃজনশীলে অবশ্যই ৪টি উপ-প্রশ্ন ক, খ, গ, ঘ থাকতে হবে — ৩টি নয়)' : ''}
+  * সৃজনশীল প্রশ্ন (cqQuestions): ঠিক ${reqCq}টি${!allowsCq ? ' (এই বিষয়ে সৃজনশীল হয় না, তাই অবশ্যই খালি [] রাখবে)' : reqCq > 0 ? (isMath ? ' (গণিতে প্রতিটি সৃজনশীলে ঠিক ৩টি উপ-প্রশ্ন ক: ২ নম্বর, খ: ৪ নম্বর, গ: ৪ নম্বর থাকবে — ঘ দেবে না; এবং ঠিক এতগুলো পূর্ণাঙ্গ সৃজনশীল প্রশ্নই দেবে)' : ' (প্রতিটি সৃজনশীলে অবশ্যই ৪টি উপ-প্রশ্ন ক, খ, গ, ঘ থাকতে হবে — ৩টি নয়)') : ''}
   * সংক্ষিপ্ত প্রশ্ন (shortQuestions): ঠিক ${reqShort}টি
   * বহুনির্বাচনী প্রশ্ন (mcqQuestions): ঠিক ${reqMcq}টি
   ${specialItemsPromptLine}
@@ -758,10 +762,11 @@ ${chunkMinDiagrams > 0 ? `- ডায়াগ্রাম: অন্তত ${chunk
           chunkCurriculumNote = String(parsed.curriculumNote);
         }
 
+        const requiredSubCount = isMath ? 3 : 4;
         if (reqCq > 0 && Array.isArray(parsed?.cqQuestions)) {
           for (const q of parsed.cqQuestions) {
             if (collectedCqs.length >= chunk.cqCount) break;
-            if (isValidCq(q)) {
+            if (isValidCq(q, requiredSubCount)) {
               collectedCqs.push(q);
             } else if (
               q &&
@@ -842,20 +847,22 @@ ${chunkMinDiagrams > 0 ? `- ডায়াগ্রাম: অন্তত ${chunk
           stem: cleanHandNoteText(q.stem),
           diagramCaption: svgDiagram ? String(q.diagramCaption || `চিত্র: ${chapter}`) : undefined,
           svgDiagram,
-          subQuestions: (Array.isArray(q.subQuestions) ? q.subQuestions : []).slice(0, 4).map(
-            (sq: any, sIdx: number) => {
-              const labels = ['ক', 'খ', 'গ', 'ঘ'] as const;
-              const levels = ['জ্ঞানমূলক', 'অনুধাবনমূলক', 'প্রয়োগমূলক', 'উচ্চতর দক্ষতা'] as const;
-              const defaultMarks = [1, 2, 3, 4];
+          subQuestions: (Array.isArray(q.subQuestions) ? q.subQuestions : [])
+            .slice(0, isMath ? 3 : 4)
+            .map((sq: any, sIdx: number) => {
+              const labels = isMath ? (['ক', 'খ', 'গ'] as const) : (['ক', 'খ', 'গ', 'ঘ'] as const);
+              const levels = isMath
+                ? (['জ্ঞানমূলক', 'প্রয়োগমূলক', 'উচ্চতর দক্ষতা'] as const)
+                : (['জ্ঞানমূলক', 'অনুধাবনমূলক', 'প্রয়োগমূলক', 'উচ্চতর দক্ষতা'] as const);
+              const defaultMarks = isMath ? [2, 4, 4] : [1, 2, 3, 4];
               return {
                 label: labels[sIdx] || sq.label || 'ক',
                 cognitiveLevel: levels[sIdx] || sq.cognitiveLevel || 'জ্ঞানমূলক',
-                marks: Number(sq.marks || defaultMarks[sIdx] || 1),
+                marks: isMath ? defaultMarks[sIdx] : Number(sq.marks || defaultMarks[sIdx] || 1),
                 question: cleanHandNoteText(sq.question),
                 handNote: formatHandNoteObject(sq.handNote),
               };
-            }
-          ),
+            }),
         });
       }
 
