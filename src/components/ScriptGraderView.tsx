@@ -157,12 +157,27 @@ export const ScriptGraderView: React.FC<ScriptGraderViewProps> = ({ accessRestri
           classLevel,
           subject,
           totalMarks,
-          questionReference: questionReference.trim(),
+          questionContext: questionReference.trim(),
         }),
       });
-      const data = await res.json();
+      const rawText = await res.text();
+      let data: Record<string, any> | null = null;
+      if (rawText) {
+        try {
+          data = JSON.parse(rawText);
+        } catch {
+          data = null;
+        }
+      }
       if (!res.ok) {
-        throw new Error(data.error || 'খাতা মূল্যায়ন করতে সমস্যা হয়েছে।');
+        if (data?.error) throw new Error(data.error);
+        if (res.status === 413) {
+          throw new Error('আপলোডকৃত খাতার সাইজ সার্ভারের সীমার (৪.৫ MB) চেয়ে বেশি। কম পৃষ্ঠা বা ছোট ছবি দিন।');
+        }
+        throw new Error('খাতা মূল্যায়ন করতে সমস্যা হয়েছে।');
+      }
+      if (!data) {
+        throw new Error('সার্ভার থেকে সঠিক মূল্যায়ন পাওয়া যায়নি।');
       }
       setResult(data as ScriptGradingResult);
     } catch (err) {

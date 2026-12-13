@@ -119,7 +119,7 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
     ).length;
 
     const totalMarks =
-      cqQuestions.reduce((acc, q) => acc + q.subQuestions.reduce((s, sq) => s + sq.marks, 0), 0) +
+      cqQuestions.reduce((acc, q) => acc + (q.subQuestions || []).reduce((s, sq) => s + sq.marks, 0), 0) +
       shortQuestions.reduce((acc, q) => acc + q.marks, 0) +
       mcqQuestions.length +
       englishItems.reduce((acc, q) => acc + q.marks, 0);

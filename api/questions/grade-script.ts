@@ -79,6 +79,115 @@ const scriptGradingSchema = {
   ],
 };
 
+class ServiceError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function isTransientError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    msg.includes('503') ||
+    msg.includes('UNAVAILABLE') ||
+    msg.includes('high demand') ||
+    msg.includes('429') ||
+    msg.includes('RESOURCE_EXHAUSTED') ||
+    msg.includes('500') ||
+    msg.includes('INTERNAL') ||
+    msg.includes('ETIMEDOUT') ||
+    msg.includes('ECONNRESET')
+  );
+}
+
+async function generateWithFallback(
+  ai: GoogleGenAI,
+  contents: { parts: Array<Record<string, unknown>> },
+  systemInstruction: string
+) {
+  const attempts: Array<{ model: string; thinkingLevel?: ThinkingLevel; delayMs: number }> = [
+    { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, delayMs: 0 },
+    { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, delayMs: 1200 },
+    { model: 'gemini-3.5-flash-lite', delayMs: 800 },
+    { model: 'gemini-3.5-flash-lite', delayMs: 1600 },
+  ];
+
+  let lastErr: unknown;
+  for (const attempt of attempts) {
+    if (attempt.delayMs > 0) {
+      await new Promise((r) => setTimeout(r, attempt.delayMs));
+    }
+    try {
+      const config: Record<string, unknown> = {
+        systemInstruction,
+        responseMimeType: 'application/json',
+        responseSchema: scriptGradingSchema,
+      };
+      if (attempt.thinkingLevel !== undefined) {
+        config.thinkingConfig = { thinkingLevel: attempt.thinkingLevel };
+      }
+      return await ai.models.generateContent({
+        model: attempt.model,
+        contents,
+        config,
+      });
+    } catch (err: unknown) {
+      lastErr = err;
+      const msg = err instanceof Error ? err.message : String(err);
+      if (
+        msg.includes('400') ||
+        msg.includes('403') ||
+        msg.includes('API_KEY_INVALID') ||
+        msg.includes('PERMISSION_DENIED')
+      ) {
+        throw err;
+      }
+      console.warn(`Attempt failed for model ${attempt.model}:`, msg);
+      if (!isTransientError(err)) {
+        throw err;
+      }
+    }
+  }
+  throw lastErr;
+}
+
+function mapError(error: unknown): { status: number; error: string } {
+  if (error instanceof ServiceError) {
+    return { status: error.status, error: error.message };
+  }
+  const message = error instanceof Error ? error.message : String(error || '');
+  if (message.includes('GEMINI_API_KEY')) {
+    return {
+      status: 500,
+      error: 'সার্ভারে GEMINI_API_KEY সেট করা নেই। অনুগ্রহ করে Vercel Environment Variables-এ GEMINI_API_KEY যোগ করুন।',
+    };
+  }
+  if (message.includes('403') || message.includes('PERMISSION_DENIED') || message.includes('API_KEY_INVALID')) {
+    return {
+      status: 403,
+      error: 'GEMINI_API_KEY সঠিক নয় বা অনুমোদন নেই। অনুগ্রহ করে আপনার API Key যাচাই করুন।',
+    };
+  }
+  if (message.includes('503') || message.includes('UNAVAILABLE') || message.includes('high demand')) {
+    return {
+      status: 503,
+      error: 'এআই সার্ভারে সাময়িকভাবে অতিরিক্ত চাপ রয়েছে। অনুগ্রহ করে কয়েক সেকেন্ড পর আবার চেষ্টা করুন।',
+    };
+  }
+  if (message.includes('429') || message.includes('RESOURCE_EXHAUSTED')) {
+    return {
+      status: 429,
+      error: 'API কোটা সাময়িকভাবে পূর্ণ হয়েছে। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।',
+    };
+  }
+  return {
+    status: 500,
+    error: 'উত্তরপত্র মূল্যায়ন করতে সমস্যা হয়েছে। পরিষ্কার ছবি দিয়ে আবার চেষ্টা করুন।',
+  };
+}
+
 export default async function handler(req: any, res: any) {
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'POST');
@@ -88,7 +197,10 @@ export default async function handler(req: any, res: any) {
   try {
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) {
-      return res.status(500).json({ error: 'সার্ভারে GEMINI_API_KEY সেট করা নেই।' });
+      throw new ServiceError(
+        500,
+        'সার্ভারে GEMINI_API_KEY সেট করা নেই। অনুগ্রহ করে Vercel-এর Environment Variables-এ GEMINI_API_KEY যোগ করে Redeploy করুন।'
+      );
     }
 
     const body = (typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body || {}) as Record<string, any>;
@@ -130,18 +242,17 @@ ${subject ? `- বিষয়: ${subject}` : '- বিষয়: খাতা পড়�
 ${totalMarksHint > 0 ? `- সম্ভাব্য পূর্ণমান: ${totalMarksHint}` : ''}
 ${questionContext ? `- প্রশ্নপত্র / উত্তর নির্দেশনা: ${questionContext}` : ''}`;
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: { parts: [...fileParts, { text: userPrompt }] },
-      config: {
-        systemInstruction,
-        responseMimeType: 'application/json',
-        responseSchema: scriptGradingSchema,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-      },
-    });
+    const response = await generateWithFallback(
+      ai,
+      { parts: [...fileParts, { text: userPrompt }] },
+      systemInstruction
+    );
 
-    const parsed = parseJsonSafe(response.text || '{}');
+    if (!response.text) {
+      throw new ServiceError(500, 'খাতা মূল্যায়ন করা সম্ভব হয়নি। পরিষ্কার ছবি বা PDF দিয়ে আবার চেষ্টা করুন।');
+    }
+
+    const parsed = parseJsonSafe(response.text);
     const items = (Array.isArray(parsed.items) ? parsed.items : []).map((it: any) => ({
       questionLabel: String(it.questionLabel || 'প্রশ্ন'),
       maxMarks: Math.max(1, Number(it.maxMarks || 1)),
@@ -173,6 +284,7 @@ ${questionContext ? `- প্রশ্নপত্র / উত্তর নি�
     });
   } catch (error) {
     console.error('Vercel grade-script error:', error);
-    return res.status(500).json({ error: 'উত্তরপত্র মূল্যায়ন করতে সমস্যা হয়েছে। পরিষ্কার ছবি দিয়ে আবার চেষ্টা করুন।' });
+    const mapped = mapError(error);
+    return res.status(mapped.status).json({ error: mapped.error });
   }
 }

@@ -695,9 +695,10 @@ export default function App() {
         previousPrompt = item.promptText;
       }
 
-      const regenerated = await postJsonApi<
-        CreativeQuestion | ShortQuestion | McqQuestion | EnglishSpecializedItem
-      >(
+      const regenerated = await postJsonApi<{
+        kind: RegenerateQuestionKind;
+        item: CreativeQuestion | ShortQuestion | McqQuestion | EnglishSpecializedItem;
+      }>(
         '/api/questions/regenerate-single',
         {
           kind,
@@ -713,24 +714,65 @@ export default function App() {
         'প্রশ্নটি পুনরায় তৈরি করতে সমস্যা হয়েছে।'
       );
 
+      if (!regenerated?.item) {
+        throw new Error('নতুন প্রশ্নের সঠিক ফরম্যাট পাওয়া যায়নি। আবার চেষ্টা করুন।');
+      }
+
       const updated: GeneratedQuestionPaper = { ...activePaper };
       if (kind === 'cq') {
         const next = [...activePaper.cqQuestions];
-        next[index] = { ...(regenerated as CreativeQuestion), number: index + 1 };
+        next[index] = { ...(regenerated.item as CreativeQuestion), number: index + 1 };
         updated.cqQuestions = next;
       } else if (kind === 'short') {
         const next = [...activePaper.shortQuestions];
-        next[index] = { ...(regenerated as ShortQuestion), number: index + 1 };
+        next[index] = { ...(regenerated.item as ShortQuestion), number: index + 1 };
         updated.shortQuestions = next;
       } else if (kind === 'mcq') {
         const next = [...activePaper.mcqQuestions];
-        next[index] = { ...(regenerated as McqQuestion), number: index + 1 };
+        next[index] = { ...(regenerated.item as McqQuestion), number: index + 1 };
         updated.mcqQuestions = next;
       } else {
-        const next = [...activePaper.englishItems];
-        next[index] = { ...(regenerated as EnglishSpecializedItem), number: index + 1 };
+        const next = [...(activePaper.englishItems || [])];
+        next[index] = { ...(regenerated.item as EnglishSpecializedItem), number: index + 1 };
         updated.englishItems = next;
       }
+
+      const allItems = [
+        ...updated.cqQuestions,
+        ...updated.shortQuestions,
+        ...updated.mcqQuestions,
+        ...(updated.englishItems || []),
+      ];
+      const totalQ = allItems.length || 1;
+      const easyCount = allItems.filter((i) => i.difficulty === 'সহজ').length;
+      const mediumCount = allItems.filter((i) => i.difficulty === 'মধ্যমান').length;
+      const hardCount = allItems.filter((i) => i.difficulty === 'কঠিন').length;
+      const diagramCount = [
+        ...updated.cqQuestions,
+        ...updated.shortQuestions,
+        ...updated.mcqQuestions,
+      ].filter((i) => Boolean(i.svgDiagram)).length;
+
+      updated.totalMarks =
+        updated.cqQuestions.reduce(
+          (acc, q) => acc + (q.subQuestions || []).reduce((s, sq) => s + sq.marks, 0),
+          0
+        ) +
+        updated.shortQuestions.reduce((acc, q) => acc + q.marks, 0) +
+        updated.mcqQuestions.length +
+        (updated.englishItems || []).reduce((acc, i) => acc + i.marks, 0);
+
+      updated.summary = {
+        easyCount,
+        mediumCount,
+        hardCount,
+        easyPercent: Math.round((easyCount / totalQ) * 100),
+        mediumPercent: Math.round((mediumCount / totalQ) * 100),
+        hardPercent: Math.round((hardCount / totalQ) * 100),
+        diagramCount,
+        totalQuestions: totalQ,
+        diagramPercent: Math.round((diagramCount / totalQ) * 100),
+      };
 
       await handleUpdatePaper(updated);
     } catch (err) {

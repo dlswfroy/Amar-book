@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -28,8 +28,13 @@ export const QuizTakeView: React.FC<QuizTakeViewProps> = ({ quizId, onExitQuiz }
   const [started, setStarted] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [answers, setAnswers] = useState<Record<string, string>>({});
+  const answersRef = useRef<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
   const [submittedResult, setSubmittedResult] = useState<QuizSubmission | null>(null);
+
+  useEffect(() => {
+    answersRef.current = answers;
+  }, [answers]);
 
   useEffect(() => {
     let cancelled = false;
@@ -59,10 +64,11 @@ export const QuizTakeView: React.FC<QuizTakeViewProps> = ({ quizId, onExitQuiz }
     if (!quiz || submitting || submittedResult) return;
     setSubmitting(true);
     try {
+      const currentAnswers = answersRef.current;
       let score = 0;
       const wrongNumbers: number[] = [];
       for (const q of quiz.questions) {
-        const picked = answers[String(q.number)] || '';
+        const picked = currentAnswers[String(q.number)] || '';
         if (picked === q.correctLabel) {
           score += 1;
         } else {
@@ -75,7 +81,7 @@ export const QuizTakeView: React.FC<QuizTakeViewProps> = ({ quizId, onExitQuiz }
         quizId: quiz.id,
         studentName: studentName.trim() || 'শিক্ষার্থী',
         studentRoll: studentRoll.trim() || 'N/A',
-        answers,
+        answers: currentAnswers,
         score,
         totalMarks: quiz.questions.length,
         wrongQuestionNumbers: wrongNumbers,

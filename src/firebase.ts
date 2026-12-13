@@ -669,6 +669,11 @@ export async function fetchUserPapers(uid: string): Promise<GeneratedQuestionPap
     const snapshot = await getDocs(q);
     const list: GeneratedQuestionPaper[] = snapshot.docs.map((d) => {
       const data = d.data();
+      const cqs = Array.isArray(data.cqQuestions) ? data.cqQuestions : [];
+      const shorts = Array.isArray(data.shortQuestions) ? data.shortQuestions : [];
+      const mcqs = Array.isArray(data.mcqQuestions) ? data.mcqQuestions : [];
+      const engs = Array.isArray(data.englishItems) ? data.englishItems : [];
+      const totalQ = cqs.length + shorts.length + mcqs.length + engs.length;
       return {
         id: String(data.id || d.id),
         createdAt: String(data.clientCreatedAt || new Date().toISOString()),
@@ -684,11 +689,21 @@ export async function fetchUserPapers(uid: string): Promise<GeneratedQuestionPap
         isScience: Boolean(data.isScience),
         isMath: Boolean(data.isMath),
         isEnglish: Boolean(data.isEnglish),
-        summary: data.summary,
-        cqQuestions: Array.isArray(data.cqQuestions) ? data.cqQuestions : [],
-        shortQuestions: Array.isArray(data.shortQuestions) ? data.shortQuestions : [],
-        mcqQuestions: Array.isArray(data.mcqQuestions) ? data.mcqQuestions : [],
-        englishItems: Array.isArray(data.englishItems) ? data.englishItems : [],
+        summary: data.summary || {
+          easyCount: 0,
+          mediumCount: 0,
+          hardCount: 0,
+          easyPercent: 0,
+          mediumPercent: 0,
+          hardPercent: 0,
+          diagramCount: 0,
+          totalQuestions: totalQ,
+          diagramPercent: 0,
+        },
+        cqQuestions: cqs,
+        shortQuestions: shorts,
+        mcqQuestions: mcqs,
+        englishItems: engs,
         logoDataUrl: typeof data.logoDataUrl === 'string' && data.logoDataUrl ? data.logoDataUrl : undefined,
         watermarkText: typeof data.watermarkText === 'string' && data.watermarkText ? data.watermarkText : undefined,
         footerText: typeof data.footerText === 'string' && data.footerText ? data.footerText : undefined,
@@ -809,7 +824,12 @@ export async function updateUserPaper(
       return await saveUserPaper(user, paper);
     }
 
-    const patch: Record<string, unknown> = {
+    let cqList = stripUndefined((paper.cqQuestions || []).slice(0, 100));
+    let shortList = stripUndefined((paper.shortQuestions || []).slice(0, 100));
+    let mcqList = stripUndefined((paper.mcqQuestions || []).slice(0, 100));
+    const engList = stripUndefined((paper.englishItems || []).slice(0, 100));
+
+    const buildPatch = () => ({
       institutionName: clampStr(paper.institutionName, 200),
       examTitle: clampStr(paper.examTitle, 250),
       chapter: clampStr(paper.chapter, 600),
@@ -817,16 +837,37 @@ export async function updateUserPaper(
       duration: clampStr(paper.duration, 80),
       totalMarks: Math.max(0, Math.min(5000, Number(paper.totalMarks || 0))),
       summary: stripUndefined(paper.summary),
-      cqQuestions: stripUndefined((paper.cqQuestions || []).slice(0, 100)),
-      shortQuestions: stripUndefined((paper.shortQuestions || []).slice(0, 100)),
-      mcqQuestions: stripUndefined((paper.mcqQuestions || []).slice(0, 100)),
-      englishItems: stripUndefined((paper.englishItems || []).slice(0, 100)),
+      cqQuestions: cqList,
+      shortQuestions: shortList,
+      mcqQuestions: mcqList,
+      englishItems: engList,
       logoDataUrl: clampStr(paper.logoDataUrl || '', 195000),
       watermarkText: clampStr(paper.watermarkText || '', 120),
       footerText: clampStr(paper.footerText || '', 200),
       boardStyleMode: Boolean(paper.boardStyleMode),
       updatedAt: serverTimestamp(),
-    };
+    });
+
+    let patch: Record<string, unknown> = buildPatch();
+    const estBytes = new TextEncoder().encode(JSON.stringify(patch)).length;
+    if (estBytes > 860_000) {
+      cqList = cqList.map((q) => {
+        const copy = { ...q };
+        delete copy.svgDiagram;
+        return copy;
+      });
+      shortList = shortList.map((q) => {
+        const copy = { ...q };
+        delete copy.svgDiagram;
+        return copy;
+      });
+      mcqList = mcqList.map((q) => {
+        const copy = { ...q };
+        delete copy.svgDiagram;
+        return copy;
+      });
+      patch = buildPatch();
+    }
 
     await updateDoc(docRef, patch);
     return { ...paper, id: safeId };

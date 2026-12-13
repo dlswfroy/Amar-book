@@ -82,9 +82,10 @@ export const OmrCheckModal: React.FC<OmrCheckModalProps> = ({ paper, onClose }) 
       return;
     }
 
+    let previewUrl: string | null = null;
     try {
       setChecking(true);
-      const previewUrl = URL.createObjectURL(file);
+      previewUrl = URL.createObjectURL(file);
       setPreviewSrc(previewUrl);
 
       const payload = await fileToCompressedBase64(file);
@@ -97,19 +98,37 @@ export const OmrCheckModal: React.FC<OmrCheckModalProps> = ({ paper, onClose }) 
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          imageBase64: payload.dataBase64,
-          mimeType: payload.mimeType,
+          file: {
+            dataBase64: payload.dataBase64,
+            mimeType: payload.mimeType,
+          },
           answerKey,
         }),
       });
-      const data = await res.json();
+      const rawText = await res.text();
+      let data: Record<string, any> | null = null;
+      if (rawText) {
+        try {
+          data = JSON.parse(rawText);
+        } catch {
+          data = null;
+        }
+      }
       if (!res.ok) {
-        throw new Error(data.error || 'OMR খাতা চেক করতে সমস্যা হয়েছে।');
+        if (data?.error) throw new Error(data.error);
+        if (res.status === 413) {
+          throw new Error('OMR ছবির সাইজ বেশি বড়। অনুগ্রহ করে ছোট/কম্প্রেসড ছবি দিন।');
+        }
+        throw new Error('OMR খাতা চেক করতে সমস্যা হয়েছে।');
+      }
+      if (!data) {
+        throw new Error('সার্ভার থেকে সঠিক তথ্য পাওয়া যায়নি।');
       }
       setResult(data as OmrCheckResult);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'OMR খাতা চেক করা যায়নি।');
     } finally {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
       setChecking(false);
     }
   };

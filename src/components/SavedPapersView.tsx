@@ -69,7 +69,13 @@ export const SavedPapersView: React.FC<SavedPapersViewProps> = ({
 
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-100 text-xs text-slate-600 font-mono-num">
                 <span>
-                  প্রশ্ন: {toBnDigits(paper.summary.totalQuestions)}টি · পূর্ণমান: {toBnDigits(paper.totalMarks)}
+                  প্রশ্ন: {toBnDigits(
+                    paper.summary?.totalQuestions ??
+                      ((paper.cqQuestions?.length || 0) +
+                        (paper.shortQuestions?.length || 0) +
+                        (paper.mcqQuestions?.length || 0) +
+                        (paper.englishItems?.length || 0))
+                  )}টি · পূর্ণমান: {toBnDigits(paper.totalMarks || 0)}
                 </span>
 
                 <button

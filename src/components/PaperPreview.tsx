@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   BookmarkCheck,
   BookmarkPlus,
@@ -96,9 +96,29 @@ export const PaperPreview: React.FC<PaperPreviewProps> = ({
   const [mcqDraft, setMcqDraft] = useState<McqQuestion | null>(null);
   const [engDraft, setEngDraft] = useState<EnglishSpecializedItem | null>(null);
 
+  useEffect(() => {
+    setEditingHeader(false);
+    setEditingKey(null);
+    setCqDraft(null);
+    setShortDraft(null);
+    setMcqDraft(null);
+    setEngDraft(null);
+    setHeaderDraft({
+      institutionName: paper.institutionName || '',
+      examTitle: paper.examTitle || '',
+      chapter: paper.chapter || '',
+      duration: paper.duration || '',
+    });
+  }, [paper.id, paper.institutionName, paper.examTitle, paper.chapter, paper.duration]);
+
+  const cqQuestions = Array.isArray(paper.cqQuestions) ? paper.cqQuestions : [];
+  const shortQuestions = Array.isArray(paper.shortQuestions) ? paper.shortQuestions : [];
+  const mcqQuestions = Array.isArray(paper.mcqQuestions) ? paper.mcqQuestions : [];
+  const englishItems = Array.isArray(paper.englishItems) ? paper.englishItems : [];
+
   const showQuestions = viewMode === 'paper' || viewMode === 'combined';
   const showAnswers = viewMode === 'handnote' || viewMode === 'combined';
-  const paperPattern = detectPaperPattern(paper.subject);
+  const paperPattern = detectPaperPattern(paper.subject || '');
   const isBangla2nd = paperPattern === 'bangla_2nd';
   const isEnglish1st = paperPattern === 'english_1st';
   const isEnglish2nd = paperPattern === 'english_2nd';
@@ -109,7 +129,7 @@ export const PaperPreview: React.FC<PaperPreviewProps> = ({
       ? 'Reading Test: Open-Ended Questions (Q&A)'
       : isEnglish2nd
         ? 'Grammar Short Practice'
-        : paper.cqQuestions.length > 0
+        : cqQuestions.length > 0
           ? 'খ বিভাগ: সংক্ষিপ্ত উত্তর প্রশ্ন'
           : 'সংক্ষিপ্ত উত্তর প্রশ্ন';
 
@@ -119,7 +139,7 @@ export const PaperPreview: React.FC<PaperPreviewProps> = ({
       ? 'Reading Test: Multiple Choice Questions (MCQ)'
       : isEnglish2nd
         ? 'Grammar MCQ'
-        : paper.cqQuestions.length > 0
+        : cqQuestions.length > 0
           ? 'গ বিভাগ: বহুনির্বাচনী প্রশ্ন (MCQ)'
           : 'বহুনির্বাচনী প্রশ্ন (MCQ)';
 
@@ -170,14 +190,15 @@ export const PaperPreview: React.FC<PaperPreviewProps> = ({
   const handleShuffleSet = async (targetSetCode: string) => {
     if (!onUpdatePaper) return;
 
-    const shuffledCq = shuffleArray(paper.cqQuestions).map((q, idx) => ({ ...q, number: idx + 1 }));
-    const shuffledShort = shuffleArray(paper.shortQuestions).map((q, idx) => ({ ...q, number: idx + 1 }));
-    const shuffledEng = shuffleArray(paper.englishItems).map((q, idx) => ({ ...q, number: idx + 1 }));
+    const shuffledCq = shuffleArray(cqQuestions).map((q, idx) => ({ ...q, number: idx + 1 }));
+    const shuffledShort = shuffleArray(shortQuestions).map((q, idx) => ({ ...q, number: idx + 1 }));
+    const shuffledEng = shuffleArray(englishItems).map((q, idx) => ({ ...q, number: idx + 1 }));
 
-    const shuffledMcq = shuffleArray(paper.mcqQuestions).map((mcq, idx) => {
-      const originalCorrectObj = mcq.options.find((o) => o.label === mcq.correctLabel);
+    const shuffledMcq = shuffleArray(mcqQuestions).map((mcq, idx) => {
+      const safeOpts = Array.isArray(mcq.options) ? mcq.options : [];
+      const originalCorrectObj = safeOpts.find((o) => o.label === mcq.correctLabel);
       const correctText = originalCorrectObj?.text || '';
-      const shuffledOptsRaw = shuffleArray(mcq.options);
+      const shuffledOptsRaw = shuffleArray(safeOpts);
       const remappedOptions = shuffledOptsRaw.map((opt, oIdx) => ({
         label: MCQ_LABELS[oIdx] || opt.label,
         text: opt.text,
@@ -224,7 +245,7 @@ export const PaperPreview: React.FC<PaperPreviewProps> = ({
 
   const saveCqDraft = async (idx: number) => {
     if (!onUpdatePaper || !cqDraft) return;
-    const next = [...paper.cqQuestions];
+    const next = [...cqQuestions];
     next[idx] = cqDraft;
     await onUpdatePaper({ ...paper, cqQuestions: next });
     setEditingKey(null);
@@ -233,7 +254,7 @@ export const PaperPreview: React.FC<PaperPreviewProps> = ({
 
   const saveShortDraft = async (idx: number) => {
     if (!onUpdatePaper || !shortDraft) return;
-    const next = [...paper.shortQuestions];
+    const next = [...shortQuestions];
     next[idx] = shortDraft;
     await onUpdatePaper({ ...paper, shortQuestions: next });
     setEditingKey(null);
@@ -242,7 +263,7 @@ export const PaperPreview: React.FC<PaperPreviewProps> = ({
 
   const saveMcqDraft = async (idx: number) => {
     if (!onUpdatePaper || !mcqDraft) return;
-    const next = [...paper.mcqQuestions];
+    const next = [...mcqQuestions];
     next[idx] = mcqDraft;
     await onUpdatePaper({ ...paper, mcqQuestions: next });
     setEditingKey(null);
@@ -251,7 +272,7 @@ export const PaperPreview: React.FC<PaperPreviewProps> = ({
 
   const saveEngDraft = async (idx: number) => {
     if (!onUpdatePaper || !engDraft) return;
-    const next = [...paper.englishItems];
+    const next = [...englishItems];
     next[idx] = engDraft;
     await onUpdatePaper({ ...paper, englishItems: next });
     setEditingKey(null);
@@ -538,18 +559,18 @@ export const PaperPreview: React.FC<PaperPreviewProps> = ({
         </header>
 
         {/* Section A: Creative Questions (CQ) */}
-        {paper.cqQuestions.length > 0 && (
+        {cqQuestions.length > 0 && (
           <section className="relative mt-7 space-y-6">
             <div className="border-b border-slate-300 pb-1.5 flex items-baseline justify-between">
               <h2 className="text-base sm:text-lg font-bold text-slate-900">
                 ক বিভাগ: সৃজনশীল প্রশ্ন
               </h2>
               <span className="text-xs text-slate-500 font-mono-num">
-                ({toBnDigits(paper.cqQuestions.length)} × ১০ = {toBnDigits(paper.cqQuestions.length * 10)} নম্বর)
+                ({toBnDigits(cqQuestions.length)} × ১০ = {toBnDigits(cqQuestions.length * 10)} নম্বর)
               </span>
             </div>
 
-            {paper.cqQuestions.map((cq, cqIdx) => {
+            {cqQuestions.map((cq, cqIdx) => {
               const itemKey = `cq-${cqIdx}`;
               const isRegen = regeneratingKey === itemKey;
               const isEditingThis = editingKey === itemKey && cqDraft;
@@ -619,14 +640,14 @@ export const PaperPreview: React.FC<PaperPreviewProps> = ({
                         onChange={(e) => setCqDraft({ ...cqDraft, stem: e.target.value })}
                         className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                       />
-                      {cqDraft.subQuestions.map((sub, sIdx) => (
-                        <div key={sub.label} className="space-y-1 border-t border-emerald-200/60 pt-2">
+                      {(cqDraft.subQuestions || []).map((sub, sIdx) => (
+                        <div key={`${sub.label}-${sIdx}`} className="space-y-1 border-t border-emerald-200/60 pt-2">
                           <label className="block text-[11px] font-bold text-slate-700">({sub.label}) প্রশ্ন</label>
                           <input
                             type="text"
                             value={sub.question}
                             onChange={(e) => {
-                              const subs = [...cqDraft.subQuestions];
+                              const subs = [...(cqDraft.subQuestions || [])];
                               subs[sIdx] = { ...subs[sIdx], question: e.target.value };
                               setCqDraft({ ...cqDraft, subQuestions: subs });
                             }}
@@ -634,12 +655,13 @@ export const PaperPreview: React.FC<PaperPreviewProps> = ({
                           />
                           <input
                             type="text"
-                            value={sub.handNote.coreIdea}
+                            value={sub.handNote?.coreIdea || ''}
                             onChange={(e) => {
-                              const subs = [...cqDraft.subQuestions];
+                              const subs = [...(cqDraft.subQuestions || [])];
+                              const prevHn = subs[sIdx].handNote || { coreIdea: '', explanation: '', bulletPoints: [] };
                               subs[sIdx] = {
                                 ...subs[sIdx],
-                                handNote: { ...subs[sIdx].handNote, coreIdea: e.target.value },
+                                handNote: { ...prevHn, coreIdea: e.target.value },
                               };
                               setCqDraft({ ...cqDraft, subQuestions: subs });
                             }}
@@ -682,8 +704,8 @@ export const PaperPreview: React.FC<PaperPreviewProps> = ({
                       )}
 
                       <div className="space-y-3.5 pl-1 sm:pl-3">
-                        {cq.subQuestions.map((sq) => (
-                          <div key={sq.label} className="space-y-1.5">
+                        {(cq.subQuestions || []).map((sq, sIdx) => (
+                          <div key={`${sq.label}-${sIdx}`} className="space-y-1.5">
                             <div className="flex items-start justify-between gap-3 text-sm sm:text-[15px] text-slate-900">
                               <div className="flex-1 leading-relaxed">
                                 <span className="font-bold mr-1.5">({sq.label})</span>
@@ -697,7 +719,7 @@ export const PaperPreview: React.FC<PaperPreviewProps> = ({
                               </span>
                             </div>
 
-                            {showAnswers && (
+                            {showAnswers && sq.handNote && (
                               <HandNoteCard
                                 handNote={sq.handNote}
                                 label={`(${sq.label}) হ্যান্ড নোট উত্তর`}
@@ -715,18 +737,18 @@ export const PaperPreview: React.FC<PaperPreviewProps> = ({
         )}
 
         {/* Section B: Short Questions */}
-        {paper.shortQuestions.length > 0 && (
+        {shortQuestions.length > 0 && (
           <section className="relative mt-8 space-y-5">
             <div className="border-b border-slate-300 pb-1.5 flex items-baseline justify-between">
               <h2 className="text-base sm:text-lg font-bold text-slate-900">
                 {shortHeading}
               </h2>
               <span className="text-xs text-slate-500 font-mono-num">
-                ({toBnDigits(paper.shortQuestions.length)}টি প্রশ্ন)
+                ({toBnDigits(shortQuestions.length)}টি প্রশ্ন)
               </span>
             </div>
 
-            {paper.shortQuestions.map((sq, sqIdx) => {
+            {shortQuestions.map((sq, sqIdx) => {
               const itemKey = `short-${sqIdx}`;
               const isRegen = regeneratingKey === itemKey;
               const isEditingThis = editingKey === itemKey && shortDraft;
@@ -802,11 +824,14 @@ export const PaperPreview: React.FC<PaperPreviewProps> = ({
                       />
                       <input
                         type="text"
-                        value={shortDraft.handNote.coreIdea}
+                        value={shortDraft.handNote?.coreIdea || ''}
                         onChange={(e) =>
                           setShortDraft({
                             ...shortDraft,
-                            handNote: { ...shortDraft.handNote, coreIdea: e.target.value },
+                            handNote: {
+                              ...(shortDraft.handNote || { coreIdea: '', explanation: '', bulletPoints: [] }),
+                              coreIdea: e.target.value,
+                            },
                           })
                         }
                         placeholder="মূল উত্তর"
@@ -814,11 +839,14 @@ export const PaperPreview: React.FC<PaperPreviewProps> = ({
                       />
                       <textarea
                         rows={2}
-                        value={shortDraft.handNote.explanation}
+                        value={shortDraft.handNote?.explanation || ''}
                         onChange={(e) =>
                           setShortDraft({
                             ...shortDraft,
-                            handNote: { ...shortDraft.handNote, explanation: e.target.value },
+                            handNote: {
+                              ...(shortDraft.handNote || { coreIdea: '', explanation: '', bulletPoints: [] }),
+                              explanation: e.target.value,
+                            },
                           })
                         }
                         placeholder="ব্যাখ্যা"
@@ -850,7 +878,7 @@ export const PaperPreview: React.FC<PaperPreviewProps> = ({
                         <DiagramBox svgCode={sq.svgDiagram} caption={sq.diagramCaption} />
                       )}
 
-                      {showAnswers && (
+                      {showAnswers && sq.handNote && (
                         <HandNoteCard handNote={sq.handNote} label="সহজ হ্যান্ড নোট উত্তর" />
                       )}
                     </>
@@ -862,19 +890,19 @@ export const PaperPreview: React.FC<PaperPreviewProps> = ({
         )}
 
         {/* Section C: MCQ Questions */}
-        {paper.mcqQuestions.length > 0 && (
+        {mcqQuestions.length > 0 && (
           <section className="relative mt-8 space-y-5">
             <div className="border-b border-slate-300 pb-1.5 flex items-baseline justify-between">
               <h2 className="text-base sm:text-lg font-bold text-slate-900">
                 {mcqHeading}
               </h2>
               <span className="text-xs text-slate-500 font-mono-num">
-                ({toBnDigits(paper.mcqQuestions.length)} × ১ = {toBnDigits(paper.mcqQuestions.length)} নম্বর)
+                ({toBnDigits(mcqQuestions.length)} × ১ = {toBnDigits(mcqQuestions.length)} নম্বর)
               </span>
             </div>
 
             <div className="space-y-5">
-              {paper.mcqQuestions.map((mcq, mcqIdx) => {
+              {mcqQuestions.map((mcq, mcqIdx) => {
                 const itemKey = `mcq-${mcqIdx}`;
                 const isRegen = regeneratingKey === itemKey;
                 const isEditingThis = editingKey === itemKey && mcqDraft;
@@ -941,14 +969,14 @@ export const PaperPreview: React.FC<PaperPreviewProps> = ({
                           className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                         />
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                          {mcqDraft.options.map((opt, oIdx) => (
-                            <div key={opt.label} className="flex items-center gap-1.5">
+                          {(mcqDraft.options || []).map((opt, oIdx) => (
+                            <div key={`${opt.label}-${oIdx}`} className="flex items-center gap-1.5">
                               <span className="text-xs font-bold">({opt.label})</span>
                               <input
                                 type="text"
                                 value={opt.text}
                                 onChange={(e) => {
-                                  const nextOpts = [...mcqDraft.options];
+                                  const nextOpts = [...(mcqDraft.options || [])];
                                   nextOpts[oIdx] = { ...nextOpts[oIdx], text: e.target.value };
                                   setMcqDraft({ ...mcqDraft, options: nextOpts });
                                 }}
@@ -1006,11 +1034,11 @@ export const PaperPreview: React.FC<PaperPreviewProps> = ({
 
                         {showQuestions && (
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pl-4 text-sm text-slate-800">
-                            {mcq.options.map((opt) => {
+                            {(mcq.options || []).map((opt, oIdx) => {
                               const isCorrect = showAnswers && opt.label === mcq.correctLabel;
                               return (
                                 <div
-                                  key={opt.label}
+                                  key={`${opt.label}-${oIdx}`}
                                   className={`rounded-md px-2.5 py-1.5 border ${
                                     isCorrect
                                       ? 'border-emerald-500 bg-emerald-50 font-semibold text-emerald-900'
@@ -1025,7 +1053,7 @@ export const PaperPreview: React.FC<PaperPreviewProps> = ({
                           </div>
                         )}
 
-                        {showAnswers && (
+                        {showAnswers && mcq.handNote && (
                           <HandNoteCard
                             handNote={mcq.handNote}
                             label={`সঠিক উত্তর: (${mcq.correctLabel}) · হ্যান্ড নোট ব্যাখ্যা`}
@@ -1041,7 +1069,7 @@ export const PaperPreview: React.FC<PaperPreviewProps> = ({
         )}
 
         {/* Section D: Specialized Syllabus Items (Bangla 2nd Nirmiti / English 1st & 2nd) */}
-        {paper.englishItems.length > 0 && (
+        {englishItems.length > 0 && (
           <section className="relative mt-8 space-y-5">
             <div className="border-b border-slate-300 pb-1.5 flex items-baseline justify-between">
               <h2 className="text-base sm:text-lg font-bold text-slate-900">
@@ -1049,12 +1077,12 @@ export const PaperPreview: React.FC<PaperPreviewProps> = ({
               </h2>
               <span className="text-xs text-slate-500 font-mono-num">
                 {isBangla2nd
-                  ? `(${toBnDigits(paper.englishItems.length)}টি প্রশ্ন)`
-                  : `(${toBnDigits(paper.englishItems.length)} items)`}
+                  ? `(${toBnDigits(englishItems.length)}টি প্রশ্ন)`
+                  : `(${toBnDigits(englishItems.length)} items)`}
               </span>
             </div>
 
-            {paper.englishItems.map((item, engIdx) => {
+            {englishItems.map((item, engIdx) => {
               const itemKey = `english-${engIdx}`;
               const isRegen = regeneratingKey === itemKey;
               const isEditingThis = editingKey === itemKey && engDraft;
@@ -1182,7 +1210,7 @@ export const PaperPreview: React.FC<PaperPreviewProps> = ({
                         </div>
                       )}
 
-                      {showAnswers && (
+                      {showAnswers && item.handNote && (
                         <HandNoteCard
                           handNote={item.handNote}
                           label={
@@ -1201,10 +1229,10 @@ export const PaperPreview: React.FC<PaperPreviewProps> = ({
         )}
 
         {/* Empty safety state */}
-        {paper.cqQuestions.length === 0 &&
-          paper.shortQuestions.length === 0 &&
-          paper.mcqQuestions.length === 0 &&
-          paper.englishItems.length === 0 && (
+        {cqQuestions.length === 0 &&
+          shortQuestions.length === 0 &&
+          mcqQuestions.length === 0 &&
+          englishItems.length === 0 && (
             <div className="py-12 text-center text-slate-500">
               <FileText className="w-8 h-8 mx-auto mb-2 text-slate-400" aria-hidden="true" />
               <p className="text-sm">এই সেটে কোনো প্রশ্ন পাওয়া যায়নি। নতুন প্রশ্ন তৈরি করুন।</p>
