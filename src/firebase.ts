@@ -29,7 +29,12 @@ import {
   where,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
-import type { GeneratedQuestionPaper } from './types/question';
+import type {
+  GeneratedQuestionPaper,
+  PublishedQuiz,
+  QuestionBankItem,
+  QuizSubmission,
+} from './types/question';
 
 export const ADMIN_EMAIL = 'fuvoroy9@gmail.com';
 
@@ -659,7 +664,7 @@ export async function fetchUserPapers(uid: string): Promise<GeneratedQuestionPap
     const q = query(
       collection(db, 'users', uid, 'papers'),
       where('ownerId', '==', uid),
-      limit(25)
+      limit(30)
     );
     const snapshot = await getDocs(q);
     const list: GeneratedQuestionPaper[] = snapshot.docs.map((d) => {
@@ -684,6 +689,10 @@ export async function fetchUserPapers(uid: string): Promise<GeneratedQuestionPap
         shortQuestions: Array.isArray(data.shortQuestions) ? data.shortQuestions : [],
         mcqQuestions: Array.isArray(data.mcqQuestions) ? data.mcqQuestions : [],
         englishItems: Array.isArray(data.englishItems) ? data.englishItems : [],
+        logoDataUrl: typeof data.logoDataUrl === 'string' && data.logoDataUrl ? data.logoDataUrl : undefined,
+        watermarkText: typeof data.watermarkText === 'string' && data.watermarkText ? data.watermarkText : undefined,
+        footerText: typeof data.footerText === 'string' && data.footerText ? data.footerText : undefined,
+        boardStyleMode: typeof data.boardStyleMode === 'boolean' ? data.boardStyleMode : undefined,
       };
     });
 
@@ -712,38 +721,53 @@ export async function saveUserPaper(
   let cqList = stripUndefined((paper.cqQuestions || []).slice(0, 100));
   let shortList = stripUndefined((paper.shortQuestions || []).slice(0, 100));
   let mcqList = stripUndefined((paper.mcqQuestions || []).slice(0, 100));
-  let engList = stripUndefined((paper.englishItems || []).slice(0, 100));
+  const engList = stripUndefined((paper.englishItems || []).slice(0, 100));
 
-  const buildFirestoreDoc = () => ({
-    id: safeId,
-    ownerId: uid,
-    clientCreatedAt: clampStr(paper.createdAt || new Date().toISOString(), 64),
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-    institutionName: clampStr(paper.institutionName, 200),
-    examTitle: clampStr(paper.examTitle, 250),
-    classLevel: clampStr(paper.classLevel, 120),
-    subject: clampStr(paper.subject, 120),
-    chapter: clampStr(paper.chapter, 200),
-    setCode: clampStr(paper.setCode, 80),
-    duration: clampStr(paper.duration, 80),
-    totalMarks: Math.max(0, Math.min(5000, Number(paper.totalMarks || 0))),
-    curriculumNote: clampStr(paper.curriculumNote, 2000),
-    isScience: Boolean(paper.isScience),
-    isMath: Boolean(paper.isMath),
-    isEnglish: Boolean(paper.isEnglish),
-    summary: stripUndefined(paper.summary),
-    cqQuestions: cqList,
-    shortQuestions: shortList,
-    mcqQuestions: mcqList,
-    englishItems: engList,
-  });
+  const buildFirestoreDoc = () => {
+    const docData: Record<string, unknown> = {
+      id: safeId,
+      ownerId: uid,
+      clientCreatedAt: clampStr(paper.createdAt || new Date().toISOString(), 64),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+      institutionName: clampStr(paper.institutionName, 200),
+      examTitle: clampStr(paper.examTitle, 250),
+      classLevel: clampStr(paper.classLevel, 120),
+      subject: clampStr(paper.subject, 120),
+      chapter: clampStr(paper.chapter, 600),
+      setCode: clampStr(paper.setCode, 80),
+      duration: clampStr(paper.duration, 80),
+      totalMarks: Math.max(0, Math.min(5000, Number(paper.totalMarks || 0))),
+      curriculumNote: clampStr(paper.curriculumNote, 2000),
+      isScience: Boolean(paper.isScience),
+      isMath: Boolean(paper.isMath),
+      isEnglish: Boolean(paper.isEnglish),
+      summary: stripUndefined(paper.summary),
+      cqQuestions: cqList,
+      shortQuestions: shortList,
+      mcqQuestions: mcqList,
+      englishItems: engList,
+    };
+    if (paper.logoDataUrl) {
+      docData.logoDataUrl = clampStr(paper.logoDataUrl, 195000);
+    }
+    if (paper.watermarkText) {
+      docData.watermarkText = clampStr(paper.watermarkText, 120);
+    }
+    if (paper.footerText) {
+      docData.footerText = clampStr(paper.footerText, 200);
+    }
+    if (typeof paper.boardStyleMode === 'boolean') {
+      docData.boardStyleMode = paper.boardStyleMode;
+    }
+    return docData;
+  };
 
   let firestoreDoc = buildFirestoreDoc();
   const estBytes = () => new TextEncoder().encode(JSON.stringify(firestoreDoc)).length;
 
   // Guard Firestore 1 MiB document size limit for massive 100+ question sets
-  if (estBytes() > 880_000) {
+  if (estBytes() > 860_000) {
     cqList = cqList.map((q) => {
       const copy = { ...q };
       delete copy.svgDiagram;
@@ -770,6 +794,47 @@ export async function saveUserPaper(
   }
 }
 
+export async function updateUserPaper(
+  user: User,
+  paper: GeneratedQuestionPaper
+): Promise<GeneratedQuestionPaper> {
+  const uid = user.uid;
+  const safeId = sanitizeDocId(paper.id);
+  const docPath = `users/${uid}/papers/${safeId}`;
+  const docRef = doc(db, 'users', uid, 'papers', safeId);
+
+  try {
+    const existingSnap = await getDoc(docRef);
+    if (!existingSnap.exists()) {
+      return await saveUserPaper(user, paper);
+    }
+
+    const patch: Record<string, unknown> = {
+      institutionName: clampStr(paper.institutionName, 200),
+      examTitle: clampStr(paper.examTitle, 250),
+      chapter: clampStr(paper.chapter, 600),
+      setCode: clampStr(paper.setCode, 80),
+      duration: clampStr(paper.duration, 80),
+      totalMarks: Math.max(0, Math.min(5000, Number(paper.totalMarks || 0))),
+      summary: stripUndefined(paper.summary),
+      cqQuestions: stripUndefined((paper.cqQuestions || []).slice(0, 100)),
+      shortQuestions: stripUndefined((paper.shortQuestions || []).slice(0, 100)),
+      mcqQuestions: stripUndefined((paper.mcqQuestions || []).slice(0, 100)),
+      englishItems: stripUndefined((paper.englishItems || []).slice(0, 100)),
+      logoDataUrl: clampStr(paper.logoDataUrl || '', 195000),
+      watermarkText: clampStr(paper.watermarkText || '', 120),
+      footerText: clampStr(paper.footerText || '', 200),
+      boardStyleMode: Boolean(paper.boardStyleMode),
+      updatedAt: serverTimestamp(),
+    };
+
+    await updateDoc(docRef, patch);
+    return { ...paper, id: safeId };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, docPath);
+  }
+}
+
 export async function deleteUserPaper(uid: string, paperId: string): Promise<void> {
   const safeId = sanitizeDocId(paperId);
   const docPath = `users/${uid}/papers/${safeId}`;
@@ -777,5 +842,237 @@ export async function deleteUserPaper(uid: string, paperId: string): Promise<voi
     await deleteDoc(doc(db, 'users', uid, 'papers', safeId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, docPath);
+  }
+}
+
+export async function saveToQuestionBank(
+  user: User,
+  item: QuestionBankItem
+): Promise<QuestionBankItem> {
+  const uid = user.uid;
+  const safeId = sanitizeDocId(item.id);
+  const docPath = `users/${uid}/questionBank/${safeId}`;
+  await ensureUserProfile(user);
+
+  const normalized: QuestionBankItem = {
+    ...item,
+    id: safeId,
+  };
+
+  try {
+    await setDoc(doc(db, 'users', uid, 'questionBank', safeId), {
+      id: safeId,
+      ownerId: uid,
+      kind: item.kind,
+      classLevel: clampStr(item.classLevel, 120),
+      subject: clampStr(item.subject, 120),
+      chapter: clampStr(item.chapter, 600),
+      difficulty: item.difficulty,
+      topicTag: clampStr(item.topicTag, 200),
+      previewText: clampStr(item.previewText, 500),
+      payload: stripUndefined(item.payload),
+      clientCreatedAt: clampStr(item.createdAt || new Date().toISOString(), 64),
+      createdAt: serverTimestamp(),
+    });
+    return normalized;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, docPath);
+  }
+}
+
+export async function fetchQuestionBank(uid: string): Promise<QuestionBankItem[]> {
+  const bankPath = `users/${uid}/questionBank`;
+  try {
+    const q = query(
+      collection(db, 'users', uid, 'questionBank'),
+      where('ownerId', '==', uid),
+      limit(150)
+    );
+    const snap = await getDocs(q);
+    const list: QuestionBankItem[] = snap.docs.map((d) => {
+      const data = d.data();
+      return {
+        id: String(data.id || d.id),
+        kind: data.kind,
+        classLevel: String(data.classLevel || ''),
+        subject: String(data.subject || ''),
+        chapter: String(data.chapter || ''),
+        difficulty: data.difficulty || 'মধ্যমান',
+        topicTag: String(data.topicTag || ''),
+        previewText: String(data.previewText || ''),
+        payload: data.payload,
+        createdAt: String(data.clientCreatedAt || new Date().toISOString()),
+      };
+    });
+    list.sort((a, b) => (b.createdAt > a.createdAt ? 1 : -1));
+    return list;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, bankPath);
+  }
+}
+
+export async function deleteQuestionBankItem(uid: string, itemId: string): Promise<void> {
+  const safeId = sanitizeDocId(itemId);
+  const docPath = `users/${uid}/questionBank/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'questionBank', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, docPath);
+  }
+}
+
+export async function publishQuiz(user: User, quiz: PublishedQuiz): Promise<PublishedQuiz> {
+  const safeId = sanitizeDocId(quiz.id);
+  const docPath = `quizzes/${safeId}`;
+  await ensureUserProfile(user);
+
+  const normalized: PublishedQuiz = {
+    ...quiz,
+    id: safeId,
+    ownerId: user.uid,
+  };
+
+  try {
+    await setDoc(doc(db, 'quizzes', safeId), {
+      id: safeId,
+      ownerId: user.uid,
+      paperId: clampStr(quiz.paperId, 128),
+      title: clampStr(quiz.title, 200),
+      institutionName: clampStr(quiz.institutionName, 200),
+      classLevel: clampStr(quiz.classLevel, 120),
+      subject: clampStr(quiz.subject, 120),
+      chapter: clampStr(quiz.chapter, 600),
+      durationMinutes: Math.max(1, Math.min(300, Number(quiz.durationMinutes || 20))),
+      totalMarks: Math.max(1, Math.min(500, Number(quiz.totalMarks || 1))),
+      isPublished: Boolean(quiz.isPublished),
+      questions: stripUndefined(quiz.questions.slice(0, 100)),
+      clientCreatedAt: clampStr(quiz.createdAt || new Date().toISOString(), 64),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return normalized;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, docPath);
+  }
+}
+
+export async function fetchQuizById(quizId: string): Promise<PublishedQuiz | null> {
+  const safeId = sanitizeDocId(quizId);
+  const docPath = `quizzes/${safeId}`;
+  try {
+    const snap = await getDoc(doc(db, 'quizzes', safeId));
+    if (!snap.exists()) return null;
+    const data = snap.data();
+    return {
+      id: String(data.id || snap.id),
+      ownerId: String(data.ownerId || ''),
+      paperId: String(data.paperId || ''),
+      title: String(data.title || ''),
+      institutionName: String(data.institutionName || ''),
+      classLevel: String(data.classLevel || ''),
+      subject: String(data.subject || ''),
+      chapter: String(data.chapter || ''),
+      durationMinutes: Number(data.durationMinutes || 20),
+      totalMarks: Number(data.totalMarks || 0),
+      isPublished: Boolean(data.isPublished),
+      questions: Array.isArray(data.questions) ? data.questions : [],
+      createdAt: String(data.clientCreatedAt || new Date().toISOString()),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, docPath);
+  }
+}
+
+export async function fetchUserQuizzes(uid: string): Promise<PublishedQuiz[]> {
+  const path = 'quizzes';
+  try {
+    const q = query(collection(db, 'quizzes'), where('ownerId', '==', uid), limit(30));
+    const snap = await getDocs(q);
+    const list: PublishedQuiz[] = snap.docs.map((d) => {
+      const data = d.data();
+      return {
+        id: String(data.id || d.id),
+        ownerId: String(data.ownerId || ''),
+        paperId: String(data.paperId || ''),
+        title: String(data.title || ''),
+        institutionName: String(data.institutionName || ''),
+        classLevel: String(data.classLevel || ''),
+        subject: String(data.subject || ''),
+        chapter: String(data.chapter || ''),
+        durationMinutes: Number(data.durationMinutes || 20),
+        totalMarks: Number(data.totalMarks || 0),
+        isPublished: Boolean(data.isPublished),
+        questions: Array.isArray(data.questions) ? data.questions : [],
+        createdAt: String(data.clientCreatedAt || new Date().toISOString()),
+      };
+    });
+    list.sort((a, b) => (b.createdAt > a.createdAt ? 1 : -1));
+    return list;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function deleteQuiz(quizId: string): Promise<void> {
+  const safeId = sanitizeDocId(quizId);
+  const path = `quizzes/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'quizzes', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function submitQuizAnswers(
+  quizId: string,
+  submission: QuizSubmission
+): Promise<QuizSubmission> {
+  const safeQuizId = sanitizeDocId(quizId);
+  const safeSubId = sanitizeDocId(submission.id);
+  const path = `quizzes/${safeQuizId}/submissions/${safeSubId}`;
+
+  try {
+    await setDoc(doc(db, 'quizzes', safeQuizId, 'submissions', safeSubId), {
+      id: safeSubId,
+      quizId: safeQuizId,
+      studentName: clampStr(submission.studentName, 120),
+      studentRoll: clampStr(submission.studentRoll, 60),
+      answers: stripUndefined(submission.answers),
+      score: Math.max(0, Math.min(500, Number(submission.score || 0))),
+      totalMarks: Math.max(1, Math.min(500, Number(submission.totalMarks || 1))),
+      wrongQuestionNumbers: submission.wrongQuestionNumbers.slice(0, 100),
+      clientSubmittedAt: clampStr(submission.submittedAt || new Date().toISOString(), 64),
+      submittedAt: serverTimestamp(),
+    });
+    return { ...submission, id: safeSubId, quizId: safeQuizId };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function fetchQuizSubmissions(quizId: string): Promise<QuizSubmission[]> {
+  const safeQuizId = sanitizeDocId(quizId);
+  const path = `quizzes/${safeQuizId}/submissions`;
+  try {
+    const q = query(collection(db, 'quizzes', safeQuizId, 'submissions'), limit(100));
+    const snap = await getDocs(q);
+    const list: QuizSubmission[] = snap.docs.map((d) => {
+      const data = d.data();
+      return {
+        id: String(data.id || d.id),
+        quizId: String(data.quizId || safeQuizId),
+        studentName: String(data.studentName || ''),
+        studentRoll: String(data.studentRoll || ''),
+        answers: (data.answers && typeof data.answers === 'object' ? data.answers : {}) as Record<string, string>,
+        score: Number(data.score || 0),
+        totalMarks: Number(data.totalMarks || 0),
+        wrongQuestionNumbers: Array.isArray(data.wrongQuestionNumbers) ? data.wrongQuestionNumbers : [],
+        submittedAt: String(data.clientSubmittedAt || new Date().toISOString()),
+      };
+    });
+    list.sort((a, b) => (b.submittedAt > a.submittedAt ? 1 : -1));
+    return list;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
   }
 }

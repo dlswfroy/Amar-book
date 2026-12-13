@@ -568,6 +568,7 @@ export default async function handler(req: any, res: any) {
     const englishFocus = String(body.englishFocus || 'both');
     const englishTopics: string[] = Array.isArray(body.englishTopics) ? body.englishTopics : [];
     const customInstructions = String(body.customInstructions || '').trim();
+    const boardStyleMode = Boolean(body.boardStyleMode);
 
     const effectiveEnglishItems = usesSpecialItems ? englishItemCount : 0;
     const totalQuestions = cqCount + shortCount + mcqCount + effectiveEnglishItems;
@@ -726,6 +727,10 @@ ${syllabusStructureRule}
                 : `* ইংরেজি ২য় পত্র Grammar ও Composition আইটেম (englishItems): ঠিক ${reqEng}টি (ফোকাস: ${englishFocus}, টপিক: ${englishTopics.length > 0 ? englishTopics.join(', ') : 'Gap Filling, Right Form of Verbs, Narration, Changing Sentences, Tag Questions, CV/Letter/Paragraph'})`
             : '* englishItems: খালি অ্যারে [] রাখো।';
 
+        const boardModeHint = boardStyleMode
+          ? '\n- এসএসসি বোর্ড ও টেস্ট পেপার স্টাইল: প্রশ্নগুলো বিগত এসএসসি বোর্ড পরীক্ষা ও শীর্ষস্থানীয় স্কুলের টেস্ট পেপারের মানদণ্ডে উচ্চ-গুরুত্বপূর্ণ ও বিশ্লেষণধর্মী উদ্দীপকসহ তৈরি করো।'
+          : '';
+
         const userPrompt = `নিচের বিবরণ অনুযায়ী প্রশ্নপত্র ও হ্যান্ড-নোট তৈরি করো:
 
 - শ্রেণি: ${classLevel}
@@ -739,7 +744,7 @@ ${syllabusStructureRule}
   * বহুনির্বাচনী প্রশ্ন (mcqQuestions): ঠিক ${reqMcq}টি
   ${specialItemsPromptLine}
 - কাঠিন্য বণ্টন: সহজ ${chunkSplit.easy}টি, মধ্যমান ${chunkSplit.medium}টি, কঠিন ${chunkSplit.hard}টি।
-${chunkMinDiagrams > 0 ? `- ডায়াগ্রাম: অন্তত ${chunkMinDiagrams}টি প্রশ্নে svgDiagram দাও (${diagramTypeLabels.join(', ')})।` : '- ডায়াগ্রাম: svgDiagram খালি "" রাখো।'}${batchHint}${retryNotice}${customInstructions ? `\n- অতিরিক্ত নির্দেশনা: ${customInstructions}` : ''}
+${chunkMinDiagrams > 0 ? `- ডায়াগ্রাম: অন্তত ${chunkMinDiagrams}টি প্রশ্নে svgDiagram দাও (${diagramTypeLabels.join(', ')})।` : '- ডায়াগ্রাম: svgDiagram খালি "" রাখো।'}${boardModeHint}${batchHint}${retryNotice}${customInstructions ? `\n- অতিরিক্ত নির্দেশনা: ${customInstructions}` : ''}
 
 সব JSON ফিল্ড যথাযথভাবে পূরণ করো।`;
 
@@ -1002,6 +1007,7 @@ ${chunkMinDiagrams > 0 ? `- ডায়াগ্রাম: অন্তত ${chunk
       shortQuestions,
       mcqQuestions,
       englishItems,
+      boardStyleMode,
     });
   } catch (error: unknown) {
     console.error('Vercel generate error:', error);

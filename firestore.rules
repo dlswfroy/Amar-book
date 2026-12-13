@@ -101,7 +101,8 @@ service cloud.firestore {
           'institutionName', 'examTitle', 'classLevel', 'subject', 'chapter',
           'setCode', 'duration', 'totalMarks', 'curriculumNote',
           'isScience', 'isMath', 'isEnglish', 'summary',
-          'cqQuestions', 'shortQuestions', 'mcqQuestions', 'englishItems'
+          'cqQuestions', 'shortQuestions', 'mcqQuestions', 'englishItems',
+          'logoDataUrl', 'watermarkText', 'footerText', 'boardStyleMode'
         ])
         && isValidId(data.id) && data.id == paperId
         && isValidId(data.ownerId) && data.ownerId == userId && data.ownerId == request.auth.uid
@@ -112,7 +113,7 @@ service cloud.firestore {
         && data.examTitle is string && data.examTitle.size() <= 250
         && data.classLevel is string && data.classLevel.size() <= 120
         && data.subject is string && data.subject.size() <= 120
-        && data.chapter is string && data.chapter.size() <= 200
+        && data.chapter is string && data.chapter.size() <= 600
         && data.setCode is string && data.setCode.size() <= 80
         && data.duration is string && data.duration.size() <= 80
         && (data.totalMarks is int || data.totalMarks is float) && data.totalMarks >= 0 && data.totalMarks <= 5000
@@ -128,7 +129,84 @@ service cloud.firestore {
         && data.mcqQuestions is list && data.mcqQuestions.size() <= 100
         && (data.mcqQuestions.size() == 0 || data.mcqQuestions[0] is map)
         && data.englishItems is list && data.englishItems.size() <= 100
-        && (data.englishItems.size() == 0 || data.englishItems[0] is map);
+        && (data.englishItems.size() == 0 || data.englishItems[0] is map)
+        && (!('logoDataUrl' in data) || (data.logoDataUrl is string && data.logoDataUrl.size() <= 200000))
+        && (!('watermarkText' in data) || (data.watermarkText is string && data.watermarkText.size() <= 120))
+        && (!('footerText' in data) || (data.footerText is string && data.footerText.size() <= 200))
+        && (!('boardStyleMode' in data) || data.boardStyleMode is bool);
+    }
+
+    function isValidQuestionBankItem(data, userId, itemId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'kind', 'classLevel', 'subject', 'chapter',
+          'difficulty', 'topicTag', 'previewText', 'payload', 'clientCreatedAt', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'kind', 'classLevel', 'subject', 'chapter',
+          'difficulty', 'topicTag', 'previewText', 'payload', 'clientCreatedAt', 'createdAt'
+        ])
+        && isValidId(data.id) && data.id == itemId
+        && isValidId(data.ownerId) && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.kind in ['cq', 'short', 'mcq', 'english']
+        && data.classLevel is string && data.classLevel.size() <= 120
+        && data.subject is string && data.subject.size() <= 120
+        && data.chapter is string && data.chapter.size() <= 600
+        && data.difficulty in ['সহজ', 'মধ্যমান', 'কঠিন']
+        && data.topicTag is string && data.topicTag.size() <= 200
+        && data.previewText is string && data.previewText.size() <= 500
+        && data.payload is map && data.payload.keys().size() <= 20
+        && data.clientCreatedAt is string && data.clientCreatedAt.size() >= 1 && data.clientCreatedAt.size() <= 64
+        && data.createdAt is timestamp;
+    }
+
+    function isValidQuiz(data, quizId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'paperId', 'title', 'institutionName',
+          'classLevel', 'subject', 'chapter', 'durationMinutes',
+          'totalMarks', 'isPublished', 'questions', 'clientCreatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'paperId', 'title', 'institutionName',
+          'classLevel', 'subject', 'chapter', 'durationMinutes',
+          'totalMarks', 'isPublished', 'questions', 'clientCreatedAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == quizId
+        && isValidId(data.ownerId)
+        && data.paperId is string && data.paperId.size() >= 1 && data.paperId.size() <= 128
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.institutionName is string && data.institutionName.size() <= 200
+        && data.classLevel is string && data.classLevel.size() <= 120
+        && data.subject is string && data.subject.size() <= 120
+        && data.chapter is string && data.chapter.size() <= 600
+        && (data.durationMinutes is int || data.durationMinutes is float) && data.durationMinutes >= 1 && data.durationMinutes <= 300
+        && (data.totalMarks is int || data.totalMarks is float) && data.totalMarks >= 1 && data.totalMarks <= 500
+        && data.isPublished is bool
+        && data.questions is list && data.questions.size() >= 1 && data.questions.size() <= 100
+        && data.questions[0] is map
+        && data.clientCreatedAt is string && data.clientCreatedAt.size() >= 1 && data.clientCreatedAt.size() <= 64
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidQuizSubmission(data, quizId, submissionId) {
+      return data.keys().hasAll([
+          'id', 'quizId', 'studentName', 'studentRoll', 'answers',
+          'score', 'totalMarks', 'wrongQuestionNumbers', 'clientSubmittedAt', 'submittedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'quizId', 'studentName', 'studentRoll', 'answers',
+          'score', 'totalMarks', 'wrongQuestionNumbers', 'clientSubmittedAt', 'submittedAt'
+        ])
+        && isValidId(data.id) && data.id == submissionId
+        && isValidId(data.quizId) && data.quizId == quizId
+        && data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 120
+        && data.studentRoll is string && data.studentRoll.size() <= 60
+        && data.answers is map && data.answers.keys().size() <= 100
+        && (data.score is int || data.score is float) && data.score >= 0 && data.score <= 500
+        && (data.totalMarks is int || data.totalMarks is float) && data.totalMarks >= 1 && data.totalMarks <= 500
+        && data.wrongQuestionNumbers is list && data.wrongQuestionNumbers.size() <= 100
+        && data.clientSubmittedAt is string && data.clientSubmittedAt.size() >= 1 && data.clientSubmittedAt.size() <= 64
+        && data.submittedAt is timestamp;
     }
 
     match /appSettings/{settingId} {
@@ -267,8 +345,65 @@ service cloud.firestore {
           && incoming().id == existing().id
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['institutionName', 'examTitle', 'updatedAt']);
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'institutionName', 'examTitle', 'chapter', 'setCode', 'duration', 'totalMarks',
+            'summary', 'cqQuestions', 'shortQuestions', 'mcqQuestions', 'englishItems',
+            'logoDataUrl', 'watermarkText', 'footerText', 'boardStyleMode', 'updatedAt'
+          ]);
         allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(paperId);
+      }
+
+      match /questionBank/{itemId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(itemId);
+        allow list: if isVerifiedOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(itemId)
+          && isValidQuestionBankItem(incoming(), userId, itemId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && get(/databases/$(database)/documents/users/$(userId)).data.isBlocked == false;
+        allow update: if false;
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(itemId);
+      }
+    }
+
+    match /quizzes/{quizId} {
+      allow get: if isValidId(quizId) && resource != null
+        && (existing().isPublished == true || isVerifiedOwner(existing().ownerId));
+      allow list: if isVerifiedUser() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(quizId)
+        && isValidQuiz(incoming(), quizId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isBlocked == false;
+      allow update: if resource != null
+        && isVerifiedOwner(existing().ownerId)
+        && isValidId(quizId)
+        && isValidQuiz(incoming(), quizId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if resource != null
+        && isVerifiedOwner(existing().ownerId)
+        && isValidId(quizId);
+
+      match /submissions/{submissionId} {
+        allow get, list: if isVerifiedUser()
+          && isValidId(quizId)
+          && exists(/databases/$(database)/documents/quizzes/$(quizId))
+          && get(/databases/$(database)/documents/quizzes/$(quizId)).data.ownerId == request.auth.uid;
+        allow create: if isValidId(quizId)
+          && isValidId(submissionId)
+          && isValidQuizSubmission(incoming(), quizId, submissionId)
+          && incoming().submittedAt == request.time
+          && exists(/databases/$(database)/documents/quizzes/$(quizId))
+          && get(/databases/$(database)/documents/quizzes/$(quizId)).data.isPublished == true;
+        allow update, delete: if false;
       }
     }
   }

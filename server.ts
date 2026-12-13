@@ -4,8 +4,11 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import {
+  checkOmrSheet,
   generateQuestionPaper,
+  gradeStudentScript,
   mapServiceError,
+  regenerateSingleQuestion,
   solveUploadedFiles,
 } from './server/questionService';
 
@@ -45,6 +48,48 @@ async function startServer() {
       const mapped = mapServiceError(
         error,
         'আপলোডকৃত ফাইল বিশ্লেষণ করতে সমস্যা হয়েছে। অনুগ্রহ করে পরিষ্কার ছবি বা PDF দিয়ে আবার চেষ্টা করুন।'
+      );
+      res.status(mapped.status).json({ error: mapped.error });
+    }
+  });
+
+  app.post('/api/questions/regenerate-single', async (req, res) => {
+    try {
+      const result = await regenerateSingleQuestion(req.body);
+      res.json(result);
+    } catch (error: unknown) {
+      console.error('Regenerate single error:', error);
+      const mapped = mapServiceError(
+        error,
+        'প্রশ্নটি পুনরায় তৈরি করতে সমস্যা হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।'
+      );
+      res.status(mapped.status).json({ error: mapped.error });
+    }
+  });
+
+  app.post('/api/questions/grade-script', async (req, res) => {
+    try {
+      const result = await gradeStudentScript(req.body);
+      res.json(result);
+    } catch (error: unknown) {
+      console.error('Grade script error:', error);
+      const mapped = mapServiceError(
+        error,
+        'উত্তরপত্র মূল্যায়ন করতে সমস্যা হয়েছে। পরিষ্কার ছবি দিয়ে আবার চেষ্টা করুন।'
+      );
+      res.status(mapped.status).json({ error: mapped.error });
+    }
+  });
+
+  app.post('/api/questions/check-omr', async (req, res) => {
+    try {
+      const result = await checkOmrSheet(req.body);
+      res.json(result);
+    } catch (error: unknown) {
+      console.error('Check OMR error:', error);
+      const mapped = mapServiceError(
+        error,
+        'OMR শিট যাচাই করতে সমস্যা হয়েছে। পরিষ্কার ছবি দিয়ে আবার চেষ্টা করুন।'
       );
       res.status(mapped.status).json({ error: mapped.error });
     }

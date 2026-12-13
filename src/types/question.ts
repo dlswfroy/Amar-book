@@ -111,6 +111,10 @@ export interface GeneratedQuestionPaper {
   shortQuestions: ShortQuestion[];
   mcqQuestions: McqQuestion[];
   englishItems: EnglishSpecializedItem[];
+  logoDataUrl?: string;
+  watermarkText?: string;
+  footerText?: string;
+  boardStyleMode?: boolean;
 }
 
 export type DiagramQuestionType = 'cq' | 'short' | 'mcq';
@@ -133,6 +137,7 @@ export interface GeneratePaperRequest {
   diagramQuestionTypes: DiagramQuestionType[];
   enableEquations: boolean;
   customInstructions: string;
+  boardStyleMode?: boolean;
   compactMode?: boolean;
   batchIndex?: number;
   totalBatches?: number;
@@ -159,3 +164,107 @@ export interface SolveFileRequest {
   customInstructions: string;
 }
 
+export type RegenerateQuestionKind = 'cq' | 'short' | 'mcq' | 'english';
+
+export interface RegenerateSingleRequest {
+  kind: RegenerateQuestionKind;
+  classLevel: string;
+  subject: string;
+  chapter: string;
+  difficulty?: DifficultyLevel;
+  enableDiagrams?: boolean;
+  enableEquations?: boolean;
+  boardStyleMode?: boolean;
+  previousPrompt?: string;
+  customInstructions?: string;
+}
+
+export interface QuestionBankItem {
+  id: string;
+  kind: RegenerateQuestionKind;
+  classLevel: string;
+  subject: string;
+  chapter: string;
+  difficulty: DifficultyLevel;
+  topicTag: string;
+  previewText: string;
+  payload: CreativeQuestion | ShortQuestion | McqQuestion | EnglishSpecializedItem;
+  createdAt: string;
+}
+
+export interface QuizMcqItem {
+  id: string;
+  number: number;
+  topicTag: string;
+  question: string;
+  options: { label: 'ক' | 'খ' | 'গ' | 'ঘ'; text: string }[];
+  correctLabel: 'ক' | 'খ' | 'গ' | 'ঘ';
+  explanation: string;
+  memoryTip?: string;
+}
+
+export interface PublishedQuiz {
+  id: string;
+  ownerId: string;
+  paperId: string;
+  title: string;
+  institutionName: string;
+  classLevel: string;
+  subject: string;
+  chapter: string;
+  durationMinutes: number;
+  totalMarks: number;
+  isPublished: boolean;
+  questions: QuizMcqItem[];
+  createdAt: string;
+}
+
+export interface QuizSubmission {
+  id: string;
+  quizId: string;
+  studentName: string;
+  studentRoll: string;
+  answers: Record<string, string>;
+  score: number;
+  totalMarks: number;
+  wrongQuestionNumbers: number[];
+  submittedAt: string;
+}
+
+export interface ScriptGradingItem {
+  questionLabel: string;
+  maxMarks: number;
+  awardedMarks: number;
+  studentSummary: string;
+  feedback: string;
+  mistakes: string[];
+  correctedAnswer: HandNoteAnswer;
+}
+
+export interface ScriptGradingResult {
+  studentDetectedName: string;
+  subject: string;
+  totalAwarded: number;
+  totalPossible: number;
+  gradeSummary: string;
+  overallFeedback: string;
+  items: ScriptGradingItem[];
+}
+
+export interface OmrQuestionResult {
+  number: number;
+  detectedLabel: string;
+  correctLabel: string;
+  status: 'correct' | 'wrong' | 'blank' | 'multiple';
+}
+
+export interface OmrCheckResult {
+  totalMcq: number;
+  correctCount: number;
+  wrongCount: number;
+  blankCount: number;
+  score: number;
+  percentage: number;
+  results: OmrQuestionResult[];
+  summaryNote: string;
+}

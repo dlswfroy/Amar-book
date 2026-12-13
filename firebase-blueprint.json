@@ -159,7 +159,7 @@
         },
         "chapter": {
           "type": "string",
-          "maxLength": 200
+          "maxLength": 600
         },
         "setCode": {
           "type": "string",
@@ -199,6 +199,21 @@
         },
         "englishItems": {
           "type": "array"
+        },
+        "logoDataUrl": {
+          "type": "string",
+          "maxLength": 200000
+        },
+        "watermarkText": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "footerText": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "boardStyleMode": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -225,6 +240,215 @@
         "mcqQuestions",
         "englishItems"
       ]
+    },
+    "QuestionBankItem": {
+      "title": "QuestionBankItem",
+      "description": "Individual question bookmarked by a teacher into their personal reusable question bank.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["cq", "short", "mcq", "english"]
+        },
+        "classLevel": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "subject": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "chapter": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": ["সহজ", "মধ্যমান", "কঠিন"]
+        },
+        "topicTag": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "previewText": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "payload": {
+          "type": "object"
+        },
+        "clientCreatedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "kind",
+        "classLevel",
+        "subject",
+        "chapter",
+        "difficulty",
+        "topicTag",
+        "previewText",
+        "payload",
+        "clientCreatedAt",
+        "createdAt"
+      ]
+    },
+    "PublishedQuiz": {
+      "title": "PublishedQuiz",
+      "description": "Timed online MCQ quiz published by a teacher for students via shareable link.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "paperId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "institutionName": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "classLevel": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "subject": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "chapter": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "durationMinutes": {
+          "type": "number"
+        },
+        "totalMarks": {
+          "type": "number"
+        },
+        "isPublished": {
+          "type": "boolean"
+        },
+        "questions": {
+          "type": "array"
+        },
+        "clientCreatedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "paperId",
+        "title",
+        "institutionName",
+        "classLevel",
+        "subject",
+        "chapter",
+        "durationMinutes",
+        "totalMarks",
+        "isPublished",
+        "questions",
+        "clientCreatedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "QuizSubmission": {
+      "title": "QuizSubmission",
+      "description": "Student answer submission and auto-graded score for a published online quiz.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "quizId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "studentRoll": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "answers": {
+          "type": "object"
+        },
+        "score": {
+          "type": "number"
+        },
+        "totalMarks": {
+          "type": "number"
+        },
+        "wrongQuestionNumbers": {
+          "type": "array"
+        },
+        "clientSubmittedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "submittedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "quizId",
+        "studentName",
+        "studentRoll",
+        "answers",
+        "score",
+        "totalMarks",
+        "wrongQuestionNumbers",
+        "clientSubmittedAt",
+        "submittedAt"
+      ]
     }
   },
   "firestore": {
@@ -235,6 +459,18 @@
     "/users/{userId}/papers/{paperId}": {
       "schema": { "$ref": "#/entities/QuestionPaper" },
       "description": "Saved question papers and hand-note sets belonging to the verified user."
+    },
+    "/users/{userId}/questionBank/{itemId}": {
+      "schema": { "$ref": "#/entities/QuestionBankItem" },
+      "description": "Personal saved question bank belonging to the verified user."
+    },
+    "/quizzes/{quizId}": {
+      "schema": { "$ref": "#/entities/PublishedQuiz" },
+      "description": "Published online exams created by verified teachers."
+    },
+    "/quizzes/{quizId}/submissions/{submissionId}": {
+      "schema": { "$ref": "#/entities/QuizSubmission" },
+      "description": "Student quiz attempts and scores readable only by the quiz owner."
     },
     "/appSettings/{settingId}": {
       "schema": { "$ref": "#/entities/AppAccessSettings" },

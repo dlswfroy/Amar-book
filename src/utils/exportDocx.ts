@@ -2,6 +2,7 @@ import {
   AlignmentType,
   BorderStyle,
   Document,
+  Footer,
   HeadingLevel,
   ImageRun,
   Packer,
@@ -16,6 +17,35 @@ import { cleanLatexToUnicode, formatStepLines } from './mathFormat';
 
 function cleanLatexForWord(text: string): string {
   return cleanLatexToUnicode(text);
+}
+
+async function dataUrlToPngLogo(
+  dataUrl: string
+): Promise<{ data: Uint8Array; width: number; height: number } | null> {
+  try {
+    if (!dataUrl || !dataUrl.startsWith('data:image/')) return null;
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => resolve(image);
+      image.onerror = (err) => reject(err);
+      image.src = dataUrl;
+    });
+    const maxH = 68;
+    const ratio = img.naturalWidth && img.naturalHeight ? img.naturalWidth / img.naturalHeight : 1;
+    const height = maxH;
+    const width = Math.min(160, Math.max(24, Math.round(height * ratio)));
+    const canvas = document.createElement('canvas');
+    canvas.width = width * 2;
+    canvas.height = height * 2;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const pngBlob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+    if (!pngBlob) return null;
+    return { data: new Uint8Array(await pngBlob.arrayBuffer()), width, height };
+  } catch {
+    return null;
+  }
 }
 
 async function svgToPngBytes(svgString: string): Promise<Uint8Array | null> {
@@ -197,7 +227,28 @@ export async function downloadQuestionPaperDocx(
         ? 'English 2nd Paper: Grammar & Composition'
         : 'ইংরেজি বিশেষ অংশ: Grammar & Vocabulary';
 
-  const children: Paragraph[] = [
+  const children: Paragraph[] = [];
+
+  if (paper.logoDataUrl) {
+    const logo = await dataUrlToPngLogo(paper.logoDataUrl);
+    if (logo) {
+      children.push(
+        new Paragraph({
+          alignment: AlignmentType.CENTER,
+          spacing: { after: 80 },
+          children: [
+            new ImageRun({
+              type: 'png',
+              data: logo.data,
+              transformation: { width: logo.width, height: logo.height },
+            }),
+          ],
+        })
+      );
+    }
+  }
+
+  children.push(
     new Paragraph({
       alignment: AlignmentType.CENTER,
       spacing: { after: 60 },
@@ -246,8 +297,25 @@ export async function downloadQuestionPaperDocx(
           color: '475569',
         }),
       ],
-    }),
-  ];
+    })
+  );
+
+  if (paper.watermarkText?.trim()) {
+    children.push(
+      new Paragraph({
+        alignment: AlignmentType.CENTER,
+        spacing: { after: 100 },
+        children: [
+          new TextRun({
+            text: `ওয়াটারমার্ক: ${paper.watermarkText.trim()}`,
+            italics: true,
+            size: 16,
+            color: '94A3B8',
+          }),
+        ],
+      })
+    );
+  }
 
   if (mode === 'handnote') {
     children.push(
@@ -627,6 +695,9 @@ export async function downloadQuestionPaperDocx(
     }
   }
 
+  const footerLabel =
+    paper.footerText?.trim() || `${paper.institutionName} · জাতীয় শিক্ষাক্রম (NCTB) অনুসারী প্রশ্ন ও হ্যান্ড নোট`;
+
   const doc = new Document({
     styles: {
       default: {
@@ -640,6 +711,22 @@ export async function downloadQuestionPaperDocx(
     sections: [
       {
         properties: {},
+        footers: {
+          default: new Footer({
+            children: [
+              new Paragraph({
+                alignment: AlignmentType.CENTER,
+                children: [
+                  new TextRun({
+                    text: footerLabel,
+                    size: 17,
+                    color: '64748B',
+                  }),
+                ],
+              }),
+            ],
+          }),
+        },
         children,
       },
     ],
@@ -652,6 +739,230 @@ export async function downloadQuestionPaperDocx(
   const suffix = mode === 'paper' ? 'প্রশ্নপত্র' : mode === 'handnote' ? 'হ্যান্ড_নোট_উত্তর' : 'প্রশ্ন_ও_হ্যান্ড_নোট';
   a.href = url;
   a.download = `${safeSub}_${suffix}.docx`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+/**
+ * Student Hand-Note Booklet / Lecture Sheet (.docx)
+ */
+export async function downloadHandNoteBookletDocx(paper: GeneratedQuestionPaper): Promise<void> {
+  const children: Paragraph[] = [];
+
+  if (paper.logoDataUrl) {
+    const logo = await dataUrlToPngLogo(paper.logoDataUrl);
+    if (logo) {
+      children.push(
+        new Paragraph({
+          alignment: AlignmentType.CENTER,
+          spacing: { after: 80 },
+          children: [
+            new ImageRun({
+              type: 'png',
+              data: logo.data,
+              transformation: { width: logo.width, height: logo.height },
+            }),
+          ],
+        })
+      );
+    }
+  }
+
+  children.push(
+    new Paragraph({
+      alignment: AlignmentType.CENTER,
+      spacing: { after: 60 },
+      children: [
+        new TextRun({
+          text: paper.institutionName,
+          bold: true,
+          size: 30,
+          color: '0F172A',
+        }),
+      ],
+    }),
+    new Paragraph({
+      alignment: AlignmentType.CENTER,
+      spacing: { after: 60 },
+      children: [
+        new TextRun({
+          text: `লেকচার শিট ও হ্যান্ড-নোট বুকলেট — ${paper.subject}`,
+          bold: true,
+          size: 24,
+          color: '065F46',
+        }),
+      ],
+    }),
+    new Paragraph({
+      alignment: AlignmentType.CENTER,
+      spacing: { after: 180 },
+      border: {
+        bottom: { style: BorderStyle.SINGLE, size: 6, color: '059669' },
+      },
+      children: [
+        new TextRun({
+          text: `শ্রেণি: ${paper.classLevel}  |  অধ্যায়: ${paper.chapter}`,
+          size: 20,
+          color: '475569',
+        }),
+      ],
+    })
+  );
+
+  let topicIdx = 1;
+  for (const cq of paper.cqQuestions) {
+    children.push(
+      new Paragraph({
+        heading: HeadingLevel.HEADING_2,
+        spacing: { before: 180, after: 80 },
+        children: [
+          new TextRun({
+            text: `টপিক ${toBnDigits(topicIdx++)}: ${cq.topicTag || `প্রশ্ন ${toBnDigits(cq.number)}`}`,
+            bold: true,
+            size: 24,
+            color: '0F172A',
+          }),
+        ],
+      })
+    );
+    if (cq.svgDiagram) {
+      const pngBytes = await svgToPngBytes(cq.svgDiagram);
+      if (pngBytes) {
+        children.push(
+          new Paragraph({
+            alignment: AlignmentType.CENTER,
+            spacing: { before: 40, after: 60 },
+            children: [
+              new ImageRun({
+                type: 'png',
+                data: pngBytes,
+                transformation: { width: 320, height: 180 },
+              }),
+            ],
+          })
+        );
+      }
+    }
+    for (const sq of cq.subQuestions) {
+      children.push(...buildHandNoteParagraphs(sq.handNote, `(${sq.label}) ${cleanLatexForWord(sq.question)}`));
+    }
+  }
+
+  if (paper.shortQuestions.length > 0) {
+    children.push(
+      new Paragraph({
+        heading: HeadingLevel.HEADING_2,
+        spacing: { before: 200, after: 80 },
+        children: [
+          new TextRun({
+            text: 'গুরুত্বপূর্ণ কনসেপ্ট ও সংক্ষিপ্ত নোট',
+            bold: true,
+            size: 24,
+            color: '0F172A',
+          }),
+        ],
+      })
+    );
+    for (const sq of paper.shortQuestions) {
+      children.push(...buildHandNoteParagraphs(sq.handNote, `${toBnDigits(sq.number)}. ${cleanLatexForWord(sq.question)}`));
+    }
+  }
+
+  if (paper.mcqQuestions.length > 0) {
+    children.push(
+      new Paragraph({
+        heading: HeadingLevel.HEADING_2,
+        spacing: { before: 200, after: 80 },
+        children: [
+          new TextRun({
+            text: 'কুইক ফ্যাক্টস ও সূত্র নোট (MCQ সারসংক্ষেপ)',
+            bold: true,
+            size: 24,
+            color: '0F172A',
+          }),
+        ],
+      })
+    );
+    for (const mcq of paper.mcqQuestions) {
+      const correctOpt = mcq.options.find((o) => o.label === mcq.correctLabel);
+      const ans = correctOpt ? `${mcq.correctLabel}) ${correctOpt.text}` : mcq.correctLabel;
+      children.push(
+        ...buildHandNoteParagraphs(
+          mcq.handNote,
+          `${toBnDigits(mcq.number)}. ${cleanLatexForWord(mcq.question)} [উত্তর: ${cleanLatexForWord(ans)}]`
+        )
+      );
+    }
+  }
+
+  if (paper.englishItems.length > 0) {
+    children.push(
+      new Paragraph({
+        heading: HeadingLevel.HEADING_2,
+        spacing: { before: 200, after: 80 },
+        children: [
+          new TextRun({
+            text: 'Grammar, Passage ও রচনা নোট',
+            bold: true,
+            size: 24,
+            color: '0F172A',
+          }),
+        ],
+      })
+    );
+    for (const item of paper.englishItems) {
+      children.push(
+        ...buildHandNoteParagraphs(
+          item.handNote,
+          `${toBnDigits(item.number)}. [${item.category}] ${cleanLatexForWord(item.correctAnswer)}`
+        )
+      );
+    }
+  }
+
+  const footerLabel =
+    paper.footerText?.trim() || `${paper.institutionName} · স্টুডেন্ট হ্যান্ড নোট বুকলেট`;
+
+  const doc = new Document({
+    styles: {
+      default: {
+        document: {
+          run: { font: 'Nirmala UI' },
+        },
+      },
+    },
+    sections: [
+      {
+        properties: {},
+        footers: {
+          default: new Footer({
+            children: [
+              new Paragraph({
+                alignment: AlignmentType.CENTER,
+                children: [
+                  new TextRun({
+                    text: footerLabel,
+                    size: 17,
+                    color: '64748B',
+                  }),
+                ],
+              }),
+            ],
+          }),
+        },
+        children,
+      },
+    ],
+  });
+
+  const blob = await Packer.toBlob(doc);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  const safeSub = paper.subject.replace(/\s+/g, '_');
+  a.href = url;
+  a.download = `${safeSub}_হ্যান্ড_নোট_বুকলেট.docx`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);

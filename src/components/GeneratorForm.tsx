@@ -22,6 +22,7 @@ import {
   SUBJECT_PRESETS,
   detectPaperPattern,
   detectSubjectCategory,
+  getSscBoardPresetsForSubject,
 } from '../data/curriculum';
 import type { DiagramQuestionType, EnglishFocusMode, GeneratePaperRequest } from '../types/question';
 import { toBnDigits } from '../utils/bengali';
@@ -51,11 +52,13 @@ export const GeneratorForm: React.FC<GeneratorFormProps> = ({
 
   const [selectedSubjectId, setSelectedSubjectId] = useState<string>('science');
   const [customSubject, setCustomSubject] = useState<string>('');
+  const [selectedChapters, setSelectedChapters] = useState<string[]>(['১ম অধ্যায়: উন্নততর জীবনধারা']);
   const [chapter, setChapter] = useState<string>('১ম অধ্যায়: উন্নততর জীবনধারা');
   const [useCustomChapter, setUseCustomChapter] = useState<boolean>(false);
   const [chapterDropdownOpen, setChapterDropdownOpen] = useState<boolean>(false);
   const [chapterSearch, setChapterSearch] = useState<string>('');
   const chapterDropdownRef = useRef<HTMLDivElement>(null);
+  const [boardStyleMode, setBoardStyleMode] = useState<boolean>(false);
 
   const [setCode, setSetCode] = useState<string>('সেট - ক');
   const [cqCount, setCqCount] = useState<number>(2);
@@ -162,9 +165,25 @@ export const GeneratorForm: React.FC<GeneratorFormProps> = ({
     };
   }, [chapterDropdownOpen]);
 
+  const sscPresets = useMemo(
+    () => getSscBoardPresetsForSubject(selectedSubjectId, activeSubjectName),
+    [selectedSubjectId, activeSubjectName]
+  );
+
   const effectiveCqCount = allowsCq ? cqCount : 0;
   const effectiveSpecialCount = usesSpecialPanel ? englishItemCount : 0;
   const totalQuestions = effectiveCqCount + shortCount + mcqCount + effectiveSpecialCount;
+
+  const syncChaptersDisplay = (list: string[]) => {
+    setSelectedChapters(list);
+    if (list.length === 0) {
+      setChapter('');
+    } else if (list.length === 1) {
+      setChapter(list[0]);
+    } else {
+      setChapter(list.join(' + '));
+    }
+  };
 
   const applySubjectDefaults = (subjectId: string, targetClass: string, isCustomCls: boolean) => {
     const preset = SUBJECT_PRESETS.find((s) => s.id === subjectId);
@@ -173,7 +192,7 @@ export const GeneratorForm: React.FC<GeneratorFormProps> = ({
       (!isCustomCls ? preset.chaptersByClass[targetClass] : undefined) ||
       Object.values(preset.chaptersByClass).flat();
     if (list && list.length > 0 && !useCustomChapter) {
-      setChapter(list[0]);
+      syncChaptersDisplay([list[0]]);
     }
     if (preset.category === 'bangla_2nd') {
       setCqCount(0);
@@ -259,7 +278,7 @@ export const GeneratorForm: React.FC<GeneratorFormProps> = ({
       const preset = SUBJECT_PRESETS.find((s) => s.id === targetSubjectId);
       const list = preset?.chaptersByClass[newClass];
       if (list && list.length > 0 && !useCustomChapter) {
-        setChapter(list[0]);
+        syncChaptersDisplay([list[0]]);
       }
     }
   };
@@ -269,7 +288,7 @@ export const GeneratorForm: React.FC<GeneratorFormProps> = ({
     setChapterDropdownOpen(false);
     setChapterSearch('');
     if (newId === 'custom') {
-      setChapter('');
+      syncChaptersDisplay([]);
       return;
     }
     setUseCustomChapter(false);
@@ -317,10 +336,36 @@ export const GeneratorForm: React.FC<GeneratorFormProps> = ({
         : [],
       enableEquations: isScience || isMath ? enableEquations : false,
       customInstructions,
+      boardStyleMode,
     });
   };
 
   const fullBookOptionLabel = 'সম্পূর্ণ বই (সকল অধ্যায় সমন্বিত)';
+
+  const toggleMultiChapter = (item: string) => {
+    if (selectedChapters.includes(item)) {
+      const next = selectedChapters.filter((c) => c !== item);
+      syncChaptersDisplay(next.length > 0 ? next : [item]);
+    } else {
+      const cleaned = selectedChapters.filter((c) => c !== fullBookOptionLabel);
+      syncChaptersDisplay([...cleaned, item]);
+    }
+  };
+
+  const applySscPreset = (presetId: string) => {
+    const found = sscPresets.find((p) => p.id === presetId);
+    if (!found) return;
+    setCqCount(found.cqCount);
+    setShortCount(found.shortCount);
+    setMcqCount(found.mcqCount);
+    setEnglishItemCount(found.englishItemCount);
+    if (found.englishFocus) setEnglishFocus(found.englishFocus);
+    setDuration(found.duration);
+    setBoardStyleMode(true);
+    if (presetId === 'ssc_board_full' && chapterSuggestions.length > 0 && !useCustomChapter) {
+      syncChaptersDisplay([fullBookOptionLabel]);
+    }
+  };
 
   return (
     <form
@@ -429,8 +474,8 @@ export const GeneratorForm: React.FC<GeneratorFormProps> = ({
                 const nextCustom = !useCustomChapter;
                 setUseCustomChapter(nextCustom);
                 setChapterDropdownOpen(false);
-                if (!nextCustom && !chapterSuggestions.includes(chapter) && chapter !== fullBookOptionLabel) {
-                  setChapter(chapterSuggestions[0]);
+                if (!nextCustom && selectedChapters.length === 0) {
+                  syncChaptersDisplay([chapterSuggestions[0]]);
                 }
               }}
               className="text-xs font-medium text-emerald-700 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
@@ -455,7 +500,9 @@ export const GeneratorForm: React.FC<GeneratorFormProps> = ({
               }`}
             >
               <span className="truncate font-medium">
-                {chapter || 'অধ্যায়ের তালিকা থেকে নির্বাচন করুন'}
+                {selectedChapters.length > 1
+                  ? `${toBnDigits(selectedChapters.length)}টি অধ্যায় নির্বাচিত (${selectedChapters[0]}...)`
+                  : chapter || 'অধ্যায়ের তালিকা থেকে নির্বাচন করুন'}
               </span>
               <ChevronDown
                 className={`w-4 h-4 text-slate-500 shrink-0 transition-transform duration-150 ${
@@ -471,7 +518,21 @@ export const GeneratorForm: React.FC<GeneratorFormProps> = ({
                 aria-label="অধ্যায়ের তালিকা"
                 className="absolute z-20 left-0 right-0 mt-1.5 rounded-xl border border-slate-200 bg-white shadow-lg overflow-hidden"
               >
-                {chapterSuggestions.length > 8 && (
+                <div className="px-3 py-1.5 bg-emerald-50/70 border-b border-emerald-100 flex items-center justify-between gap-2 text-[11px] text-emerald-900">
+                  <span className="font-medium">একাধিক অধ্যায় টিক দিতে পারেন</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      syncChaptersDisplay([fullBookOptionLabel]);
+                      setChapterDropdownOpen(false);
+                    }}
+                    className="font-bold text-emerald-700 hover:underline cursor-pointer"
+                  >
+                    সম্পূর্ণ বই
+                  </button>
+                </div>
+
+                {chapterSuggestions.length > 6 && (
                   <div className="p-2 border-b border-slate-100 bg-slate-50/70">
                     <div className="relative flex items-center">
                       <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 pointer-events-none" aria-hidden="true" />
@@ -504,29 +565,40 @@ export const GeneratorForm: React.FC<GeneratorFormProps> = ({
                     </div>
                   ) : (
                     filteredChapters.map((item) => {
-                      const active = chapter === item;
+                      const active = selectedChapters.includes(item);
                       return (
-                        <button
+                        <div
                           key={item}
-                          type="button"
-                          role="option"
-                          aria-selected={active}
-                          onClick={() => {
-                            setChapter(item);
-                            setChapterDropdownOpen(false);
-                            setChapterSearch('');
-                          }}
-                          className={`w-full min-h-[40px] px-3 py-2 text-xs sm:text-[13px] flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ${
+                          className={`w-full min-h-[40px] px-3 py-2 text-xs sm:text-[13px] flex items-center justify-between gap-2 transition-colors ${
                             active
                               ? 'bg-emerald-50 text-emerald-900 font-semibold'
                               : 'text-slate-700 hover:bg-slate-50'
                           }`}
                         >
-                          <span className="leading-snug">{item}</span>
-                          {active && (
-                            <Check className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
-                          )}
-                        </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              syncChaptersDisplay([item]);
+                              setChapterDropdownOpen(false);
+                              setChapterSearch('');
+                            }}
+                            className="flex-1 text-left leading-snug cursor-pointer"
+                          >
+                            {item}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => toggleMultiChapter(item)}
+                            title="মাল্টি-অধ্যায় হিসেবে যোগ/বাদ দিন"
+                            className={`w-5 h-5 rounded border flex items-center justify-center shrink-0 cursor-pointer ${
+                              active
+                                ? 'bg-emerald-600 border-emerald-600 text-white'
+                                : 'border-slate-300 bg-white hover:border-emerald-500'
+                            }`}
+                          >
+                            {active && <Check className="w-3.5 h-3.5" aria-hidden="true" />}
+                          </button>
+                        </div>
                       );
                     })
                   )}
@@ -537,7 +609,7 @@ export const GeneratorForm: React.FC<GeneratorFormProps> = ({
                       role="option"
                       aria-selected={chapter === fullBookOptionLabel}
                       onClick={() => {
-                        setChapter(fullBookOptionLabel);
+                        syncChaptersDisplay([fullBookOptionLabel]);
                         setChapterDropdownOpen(false);
                       }}
                       className={`w-full min-h-[40px] px-3 py-2 text-xs sm:text-[13px] flex items-center justify-between gap-2 text-left transition-colors cursor-pointer bg-slate-50/50 ${
@@ -567,6 +639,41 @@ export const GeneratorForm: React.FC<GeneratorFormProps> = ({
             required
           />
         )}
+      </div>
+
+      {/* SSC Board & Model Test Quick Presets */}
+      <div className="rounded-lg border border-emerald-200 bg-emerald-50/40 p-3 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-bold text-emerald-950">এসএসসি বোর্ড ও মডেল টেস্ট শর্টকাট</span>
+          <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-900 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={boardStyleMode}
+              onChange={(e) => setBoardStyleMode(e.target.checked)}
+              className="h-3.5 w-3.5 accent-emerald-600 rounded cursor-pointer"
+            />
+            <span>বোর্ড / টেস্ট পেপার স্টাইল</span>
+          </label>
+        </div>
+
+        <div className="grid grid-cols-1 gap-1.5">
+          {sscPresets.map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              onClick={() => applySscPreset(preset.id)}
+              className="w-full text-left rounded-lg border border-emerald-200 bg-white hover:bg-emerald-50 px-2.5 py-2 transition-colors cursor-pointer"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-900">{preset.label}</span>
+                <span className="text-[11px] font-semibold text-emerald-700 font-mono-num shrink-0">
+                  {preset.totalMarksNote}
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-500 mt-0.5 leading-snug">{preset.description}</p>
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Question Set Configuration */}

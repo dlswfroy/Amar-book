@@ -18,20 +18,37 @@ import { GeneratorForm, type FormAccessRestriction } from './components/Generato
 import { LoginPage } from './components/LoginPage';
 import { PaperPreview } from './components/PaperPreview';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
+import { QuestionBankView } from './components/QuestionBankView';
+import { QuizTakeView } from './components/QuizTakeView';
 import { SavedPapersView } from './components/SavedPapersView';
+import { ScriptGraderView } from './components/ScriptGraderView';
 import { useAuth } from './contexts/AuthContext';
 import { detectPaperPattern } from './data/curriculum';
-import { deleteUserPaper, fetchUserPapers, saveUserPaper } from './firebase';
+import {
+  deleteQuestionBankItem,
+  deleteUserPaper,
+  fetchQuestionBank,
+  fetchUserPapers,
+  saveToQuestionBank,
+  saveUserPaper,
+  updateUserPaper,
+} from './firebase';
 import type {
+  CreativeQuestion,
+  EnglishSpecializedItem,
   GeneratePaperRequest,
   GeneratedQuestionPaper,
+  McqQuestion,
+  QuestionBankItem,
   QuestionViewMode,
+  RegenerateQuestionKind,
+  ShortQuestion,
   SolveFileRequest,
 } from './types/question';
 import { toBnDigits } from './utils/bengali';
 import { downloadQuestionPaperPdf } from './utils/exportPdf';
 
-type ActiveTab = 'studio' | 'handnotes' | 'saved' | 'admin';
+type ActiveTab = 'studio' | 'handnotes' | 'bank' | 'saved' | 'admin';
 
 export default function App() {
   const {
@@ -48,13 +65,22 @@ export default function App() {
     clearAuthMessages,
   } = useAuth();
 
+  const [publicQuizId, setPublicQuizId] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const params = new URLSearchParams(window.location.search);
+    return params.get('quiz');
+  });
+
   const [activeTab, setActiveTab] = useState<ActiveTab>('studio');
   const [deckMode, setDeckMode] = useState<'generate' | 'upload'>('generate');
+  const [uploadSubMode, setUploadSubMode] = useState<'solve' | 'grade'>('solve');
   const [viewMode, setViewMode] = useState<QuestionViewMode>('combined');
   const [savedPapers, setSavedPapers] = useState<GeneratedQuestionPaper[]>([]);
+  const [questionBank, setQuestionBank] = useState<QuestionBankItem[]>([]);
   const [activePaper, setActivePaper] = useState<GeneratedQuestionPaper | null>(null);
 
   const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [regeneratingKey, setRegeneratingKey] = useState<string | null>(null);
   const [generationProgress, setGenerationProgress] = useState<{ done: number; total: number } | null>(null);
   const [isExportingPdf, setIsExportingPdf] = useState<boolean>(false);
   const [isSyncingCloud, setIsSyncingCloud] = useState<boolean>(false);
@@ -92,11 +118,12 @@ export default function App() {
     }
   }, [deckMode, canUseGenerate, canUseUpload]);
 
-  // Isolate each user's workspace: reset state on logout/unapproved and load only approved user's saved papers
+  // Isolate each user's workspace: reset state on logout/unapproved and load only approved user's saved papers & bank
   useEffect(() => {
     if (!authReady) return;
     if (!user || !isEmailVerified || !isApproved) {
       setSavedPapers([]);
+      setQuestionBank([]);
       setActivePaper(null);
       setActiveTab('studio');
       setErrorMessage(null);
@@ -105,14 +132,19 @@ export default function App() {
 
     let cancelled = false;
     setSavedPapers([]);
+    setQuestionBank([]);
     setActivePaper(null);
     setErrorMessage(null);
     setIsSyncingCloud(true);
 
-    fetchUserPapers(user.uid)
-      .then((cloudPapers) => {
+    Promise.all([
+      fetchUserPapers(user.uid),
+      fetchQuestionBank(user.uid).catch(() => [] as QuestionBankItem[]),
+    ])
+      .then(([cloudPapers, bankItems]) => {
         if (cancelled) return;
         setSavedPapers(cloudPapers);
+        setQuestionBank(bankItems);
       })
       .catch((err) => {
         console.error('Cloud load error:', err);
@@ -125,6 +157,23 @@ export default function App() {
       cancelled = true;
     };
   }, [authReady, user?.uid, isEmailVerified, isApproved]);
+
+  // 0. Public Student Online Quiz View (?quiz=<quizId>) before auth gate
+  if (publicQuizId) {
+    return (
+      <QuizTakeView
+        quizId={publicQuizId}
+        onExitQuiz={() => {
+          setPublicQuizId(null);
+          if (typeof window !== 'undefined') {
+            const url = new URL(window.location.href);
+            url.searchParams.delete('quiz');
+            window.history.replaceState({}, '', url.pathname + url.search);
+          }
+        }}
+      />
+    );
+  }
 
   // 1. Initial auth hydration loader
   if (!authReady) {
@@ -608,6 +657,153 @@ export default function App() {
     });
   };
 
+  const handleUpdatePaper = async (updated: GeneratedQuestionPaper) => {
+    setActivePaper(updated);
+    setSavedPapers((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+    try {
+      await updateUserPaper(user, updated);
+    } catch (err) {
+      console.error('Failed to update paper in Firestore:', err);
+    }
+  };
+
+  const handleRegenerateItem = async (kind: RegenerateQuestionKind, index: number) => {
+    if (!activePaper) return;
+    const key = `${kind}-${index}`;
+    setRegeneratingKey(key);
+    setErrorMessage(null);
+
+    try {
+      let difficulty = activePaper.cqQuestions[index]?.difficulty;
+      let previousPrompt = '';
+
+      if (kind === 'cq') {
+        const item = activePaper.cqQuestions[index];
+        difficulty = item.difficulty;
+        previousPrompt = item.stem;
+      } else if (kind === 'short') {
+        const item = activePaper.shortQuestions[index];
+        difficulty = item.difficulty;
+        previousPrompt = item.question;
+      } else if (kind === 'mcq') {
+        const item = activePaper.mcqQuestions[index];
+        difficulty = item.difficulty;
+        previousPrompt = item.question;
+      } else {
+        const item = activePaper.englishItems[index];
+        difficulty = item.difficulty;
+        previousPrompt = item.promptText;
+      }
+
+      const regenerated = await postJsonApi<
+        CreativeQuestion | ShortQuestion | McqQuestion | EnglishSpecializedItem
+      >(
+        '/api/questions/regenerate-single',
+        {
+          kind,
+          classLevel: activePaper.classLevel,
+          subject: activePaper.subject,
+          chapter: activePaper.chapter,
+          difficulty,
+          enableDiagrams: activePaper.isScience || activePaper.isMath,
+          enableEquations: activePaper.isScience || activePaper.isMath,
+          boardStyleMode: activePaper.boardStyleMode,
+          previousPrompt,
+        },
+        'প্রশ্নটি পুনরায় তৈরি করতে সমস্যা হয়েছে।'
+      );
+
+      const updated: GeneratedQuestionPaper = { ...activePaper };
+      if (kind === 'cq') {
+        const next = [...activePaper.cqQuestions];
+        next[index] = { ...(regenerated as CreativeQuestion), number: index + 1 };
+        updated.cqQuestions = next;
+      } else if (kind === 'short') {
+        const next = [...activePaper.shortQuestions];
+        next[index] = { ...(regenerated as ShortQuestion), number: index + 1 };
+        updated.shortQuestions = next;
+      } else if (kind === 'mcq') {
+        const next = [...activePaper.mcqQuestions];
+        next[index] = { ...(regenerated as McqQuestion), number: index + 1 };
+        updated.mcqQuestions = next;
+      } else {
+        const next = [...activePaper.englishItems];
+        next[index] = { ...(regenerated as EnglishSpecializedItem), number: index + 1 };
+        updated.englishItems = next;
+      }
+
+      await handleUpdatePaper(updated);
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'প্রশ্নটি পরিবর্তন করা যায়নি। আবার চেষ্টা করুন।'
+      );
+    } finally {
+      setRegeneratingKey(null);
+    }
+  };
+
+  const handleSaveToBank = async (kind: RegenerateQuestionKind, index: number) => {
+    if (!activePaper) return;
+
+    let payload: CreativeQuestion | ShortQuestion | McqQuestion | EnglishSpecializedItem;
+    let previewText = '';
+    let difficulty = activePaper.cqQuestions[0]?.difficulty || 'মধ্যমান';
+    let topicTag = activePaper.chapter;
+
+    if (kind === 'cq') {
+      const q = activePaper.cqQuestions[index];
+      payload = q;
+      previewText = q.stem;
+      difficulty = q.difficulty;
+      topicTag = q.topicTag || activePaper.chapter;
+    } else if (kind === 'short') {
+      const q = activePaper.shortQuestions[index];
+      payload = q;
+      previewText = q.question;
+      difficulty = q.difficulty;
+      topicTag = q.topicTag || activePaper.chapter;
+    } else if (kind === 'mcq') {
+      const q = activePaper.mcqQuestions[index];
+      payload = q;
+      previewText = q.question;
+      difficulty = q.difficulty;
+      topicTag = q.topicTag || activePaper.chapter;
+    } else {
+      const q = activePaper.englishItems[index];
+      payload = q;
+      previewText = `${q.category}: ${q.promptText}`;
+      difficulty = q.difficulty;
+      topicTag = q.subType || q.category;
+    }
+
+    const bankItem: QuestionBankItem = {
+      id: `bank-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      kind,
+      classLevel: activePaper.classLevel,
+      subject: activePaper.subject,
+      chapter: activePaper.chapter,
+      difficulty,
+      topicTag,
+      previewText,
+      payload,
+      createdAt: new Date().toISOString(),
+    };
+
+    try {
+      const saved = await saveToQuestionBank(user, bankItem);
+      setQuestionBank((prev) => [saved, ...prev]);
+    } catch (err) {
+      console.error('Failed to save question bank item:', err);
+    }
+  };
+
+  const handleDeleteBankItem = (itemId: string) => {
+    setQuestionBank((prev) => prev.filter((item) => item.id !== itemId));
+    void deleteQuestionBankItem(user.uid, itemId).catch((err) => {
+      console.error('Failed to delete bank item:', err);
+    });
+  };
+
   const userFirstName = user.displayName?.split(' ')[0] || user.email?.split('@')[0] || 'ব্যবহারকারী';
 
   return (
@@ -648,6 +844,17 @@ export default function App() {
               }`}
             >
               হ্যান্ড নোট উত্তর
+            </button>
+            <button
+              type="button"
+              onClick={() => handleTabSwitch('bank')}
+              className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                activeTab === 'bank'
+                  ? 'border-emerald-600 text-slate-900 font-semibold'
+                  : 'border-transparent hover:text-slate-900'
+              }`}
+            >
+              প্রশ্নব্যাংক ({toBnDigits(questionBank.length)})
             </button>
             <button
               type="button"
@@ -756,6 +963,16 @@ export default function App() {
       <main id="top" className="flex-1 max-w-[1400px] w-full mx-auto px-4 sm:px-6 py-6">
         {activeTab === 'admin' && isAdmin ? (
           <AdminDashboardView />
+        ) : activeTab === 'bank' ? (
+          <QuestionBankView
+            items={questionBank}
+            onDeleteItem={handleDeleteBankItem}
+            onAssemblePaper={(assembledPaper) => {
+              void persistPaper(assembledPaper);
+              setViewMode('combined');
+              setActiveTab('studio');
+            }}
+          />
         ) : activeTab === 'saved' ? (
           <SavedPapersView
             papers={savedPapers}
@@ -809,7 +1026,34 @@ export default function App() {
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    ফাইল (PDF/ছবি) সমাধান
+                    ফাইল ও খাতা মূল্যায়ন
+                  </button>
+                </div>
+              )}
+
+              {effectiveDeckMode === 'upload' && canUseUpload && (
+                <div className="grid grid-cols-2 gap-1 rounded-xl border border-emerald-200 bg-emerald-50/60 p-1">
+                  <button
+                    type="button"
+                    onClick={() => setUploadSubMode('solve')}
+                    className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                      uploadSubMode === 'solve'
+                        ? 'bg-emerald-600 text-white'
+                        : 'text-emerald-900 hover:bg-emerald-100'
+                    }`}
+                  >
+                    ফাইল থেকে সমাধান
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setUploadSubMode('grade')}
+                    className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                      uploadSubMode === 'grade'
+                        ? 'bg-emerald-600 text-white'
+                        : 'text-emerald-900 hover:bg-emerald-100'
+                    }`}
+                  >
+                    AI খাতা মূল্যায়ন
                   </button>
                 </div>
               )}
@@ -821,19 +1065,28 @@ export default function App() {
                   errorMessage={errorMessage}
                   accessRestriction={generateRestriction}
                 />
-              ) : canUseUpload ? (
+              ) : canUseUpload && uploadSubMode === 'solve' ? (
                 <FileSolverForm
                   onSolveFiles={handleSolveFiles}
                   isLoading={isLoading}
                   errorMessage={errorMessage}
                   accessRestriction={uploadRestriction}
                 />
+              ) : canUseUpload && uploadSubMode === 'grade' ? (
+                <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-2 shadow-xs">
+                  <h3 className="text-sm font-bold text-slate-900">AI খাতা মূল্যায়ন নির্দেশিকা</h3>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    ডান পাশের ফর্মে শিক্ষার্থীর হাতে লেখা খাতার ছবি বা PDF আপলোড করুন। AI প্রতিটি প্রশ্নের নম্বর বণ্টন অনুযায়ী মূল্যায়ন করবে, ভুল চিহ্নিত করবে এবং আদর্শ হ্যান্ড নোট সমাধান দেবে।
+                  </p>
+                </div>
               ) : null}
             </aside>
 
             {/* Right Interactive Document Stage */}
             <section className="lg:col-span-8 xl:col-span-8 min-w-0">
-              {isLoading && !activePaper ? (
+              {effectiveDeckMode === 'upload' && uploadSubMode === 'grade' && canUseUpload ? (
+                <ScriptGraderView accessRestriction={uploadRestriction} />
+              ) : isLoading && !activePaper ? (
                 <div className="rounded-xl border border-slate-200 bg-white p-12 text-center shadow-xs space-y-3">
                   <Loader2 className="w-8 h-8 animate-spin text-emerald-600 mx-auto" aria-hidden="true" />
                   <h2 className="text-base font-bold text-slate-900">
@@ -868,6 +1121,10 @@ export default function App() {
                     onChangeViewMode={setViewMode}
                     isGenerating={isLoading}
                     onResetPaper={() => setActivePaper(null)}
+                    onUpdatePaper={handleUpdatePaper}
+                    onRegenerateItem={handleRegenerateItem}
+                    onSaveToBank={handleSaveToBank}
+                    regeneratingKey={regeneratingKey}
                   />
                 </div>
               ) : (

@@ -10,13 +10,262 @@ export const CLASS_LEVELS = [
   '৭ম শ্রেণি',
   '৮ম শ্রেণি',
   '৯ম-১০ম শ্রেণি (এসএসসি)',
-  '১১শ-১২শ শ্রেণি (এইচএসসি)',
-  '৫ম শ্রেণি (প্রাথমিক)',
+  'এসএসসি বোর্ড পরীক্ষা (বোর্ড স্ট্যান্ডার্ড)',
 ];
 
 export const SET_CODES = ['সেট - ক', 'সেট - খ', 'সেট - গ', 'সেট - ঘ'];
 
-export const SUBJECT_PRESETS: SubjectPreset[] = [
+export interface SscBoardExamPreset {
+  id: string;
+  label: string;
+  description: string;
+  cqCount: number;
+  shortCount: number;
+  mcqCount: number;
+  englishItemCount: number;
+  duration: string;
+  totalMarksNote: string;
+  englishFocus?: 'both' | 'grammar' | 'reading' | 'writing' | 'nirmiti';
+}
+
+export function getSscBoardPresetsForSubject(subjectId: string, subjectName: string): SscBoardExamPreset[] {
+  const pattern = detectPaperPattern(subjectName);
+  const category = detectSubjectCategory(subjectName);
+
+  if (pattern === 'bangla_1st') {
+    return [
+      {
+        id: 'ssc_board_full',
+        label: 'এসএসসি বোর্ড (পূর্ণ ১০০ নম্বর)',
+        description: 'বোর্ড মানের ১১টি সৃজনশীল (উত্তর ৭টি = ৭০) + ৩০টি MCQ (৩০ নম্বর)',
+        cqCount: 11,
+        shortCount: 0,
+        mcqCount: 30,
+        englishItemCount: 0,
+        duration: '৩ ঘণ্টা',
+        totalMarksNote: '১০০ নম্বর (৭০+৩০)',
+      },
+      {
+        id: 'ssc_model_half',
+        label: 'মডেল টেস্ট / অর্ধ-বার্ষিক (৫০ নম্বর)',
+        description: '৪টি সৃজনশীল + ১০টি MCQ (দ্রুত মডেল টেস্ট)',
+        cqCount: 4,
+        shortCount: 0,
+        mcqCount: 10,
+        englishItemCount: 0,
+        duration: '১ ঘণ্টা ৩০ মিনিট',
+        totalMarksNote: '৫০ নম্বর',
+      },
+    ];
+  }
+
+  if (pattern === 'bangla_2nd') {
+    return [
+      {
+        id: 'ssc_board_full',
+        label: 'এসএসসি বোর্ড (পূর্ণ ১০০ নম্বর)',
+        description: 'ব্যাকরণ ৩০টি MCQ + নির্মিতি (অনুচ্ছেদ, সারাংশ, ভাবসম্প্রসারণ, পত্র, প্রতিবেদন, রচনা = ৭০ নম্বর)',
+        cqCount: 0,
+        shortCount: 0,
+        mcqCount: 30,
+        englishItemCount: 6,
+        duration: '৩ ঘণ্টা',
+        totalMarksNote: '১০০ নম্বর (৩০+৭০)',
+        englishFocus: 'both',
+      },
+      {
+        id: 'ssc_grammar_30',
+        label: 'ব্যাকরণ স্পেশাল (৩০ MCQ + ১০ সংক্ষিপ্ত)',
+        description: 'এসএসসি বোর্ডের সম্পূর্ণ ব্যাকরণ পরিচ্ছেদ অনুশীলন',
+        cqCount: 0,
+        shortCount: 10,
+        mcqCount: 30,
+        englishItemCount: 2,
+        duration: '১ ঘণ্টা',
+        totalMarksNote: '৫০ নম্বর',
+        englishFocus: 'grammar',
+      },
+    ];
+  }
+
+  if (pattern === 'english_1st') {
+    return [
+      {
+        id: 'ssc_board_full',
+        label: 'এসএসসি বোর্ড (পূর্ণ ১০০ নম্বর)',
+        description: 'Part A Reading Test (50: Passage MCQ, Q&A, Gap Fill, Matching, Summary) + Part B Writing (50)',
+        cqCount: 0,
+        shortCount: 5,
+        mcqCount: 7,
+        englishItemCount: 9,
+        duration: '৩ ঘণ্টা',
+        totalMarksNote: '100 Marks',
+        englishFocus: 'both',
+      },
+      {
+        id: 'ssc_reading_50',
+        label: 'Reading Test Practice (50 Marks)',
+        description: 'Seen & Unseen Passage + MCQ + Q&A + Gap Filling + Summary',
+        cqCount: 0,
+        shortCount: 5,
+        mcqCount: 10,
+        englishItemCount: 4,
+        duration: '১ ঘণ্টা ৩০ মিনিট',
+        totalMarksNote: '50 Marks',
+        englishFocus: 'reading',
+      },
+    ];
+  }
+
+  if (pattern === 'english_2nd') {
+    return [
+      {
+        id: 'ssc_board_full',
+        label: 'এসএসসি বোর্ড (পূর্ণ ১০০ নম্বর)',
+        description: 'Part A Grammar (60 Marks: 11 Board Items) + Part B Composition (40 Marks: CV, Formal Letter, Paragraph, Essay)',
+        cqCount: 0,
+        shortCount: 0,
+        mcqCount: 0,
+        englishItemCount: 15,
+        duration: '৩ ঘণ্টা',
+        totalMarksNote: '100 Marks (60+40)',
+        englishFocus: 'both',
+      },
+      {
+        id: 'ssc_grammar_60',
+        label: 'Grammar Board Set (Part A - 60 Marks)',
+        description: 'Cloze Test, Substitution Table, Right Form of Verbs, Narration, Transformation, Tag, Connectors',
+        cqCount: 0,
+        shortCount: 0,
+        mcqCount: 0,
+        englishItemCount: 11,
+        duration: '১ ঘণ্টা ৪৫ মিনিট',
+        totalMarksNote: '60 Marks',
+        englishFocus: 'grammar',
+      },
+    ];
+  }
+
+  if (subjectId === 'ict') {
+    return [
+      {
+        id: 'ssc_board_full',
+        label: 'এসএসসি বোর্ড (ICT ৫০ নম্বর)',
+        description: 'বহুনির্বাচনী (২৫ MCQ) + সংক্ষিপ্ত/প্রায়োগিক প্রশ্ন (১০টি)',
+        cqCount: 0,
+        shortCount: 10,
+        mcqCount: 25,
+        englishItemCount: 0,
+        duration: '২ ঘণ্টা',
+        totalMarksNote: '৫০ নম্বর',
+      },
+      {
+        id: 'ssc_ict_mcq_25',
+        label: 'বোর্ড MCQ প্র্যাকটিস (২৫টি)',
+        description: 'এসএসসি বোর্ড স্ট্যান্ডার্ড ২৫টি ICT বহুনির্বাচনী',
+        cqCount: 0,
+        shortCount: 0,
+        mcqCount: 25,
+        englishItemCount: 0,
+        duration: '২৫ মিনিট',
+        totalMarksNote: '২৫ নম্বর',
+      },
+    ];
+  }
+
+  if (['physics', 'chemistry', 'biology', 'higher_math', 'agriculture', 'home_science'].includes(subjectId)) {
+    return [
+      {
+        id: 'ssc_board_full',
+        label: 'এসএসসি বোর্ড (৭৫ তত্ত্বীয়)',
+        description:
+          subjectId === 'higher_math'
+            ? '৮টি সৃজনশীল (উত্তর ৫টি, প্রতিটি ক-২/খ-৪/গ-৪) + ২৫টি MCQ'
+            : '৮টি সৃজনশীল (উত্তর ৫টি = ৫০ নম্বর) + ২৫টি MCQ (২৫ নম্বর)',
+        cqCount: 8,
+        shortCount: 0,
+        mcqCount: 25,
+        englishItemCount: 0,
+        duration: '৩ ঘণ্টা',
+        totalMarksNote: '৭৫ নম্বর (৫০+২৫)',
+      },
+      {
+        id: 'ssc_model_50',
+        label: 'মডেল টেস্ট / অর্ধ-বার্ষিক (৫০ নম্বর)',
+        description: '৪টি সৃজনশীল + ১০টি MCQ',
+        cqCount: 4,
+        shortCount: 0,
+        mcqCount: 10,
+        englishItemCount: 0,
+        duration: '১ ঘণ্টা ৩০ মিনিট',
+        totalMarksNote: '৫০ নম্বর',
+      },
+    ];
+  }
+
+  if (category === 'math') {
+    return [
+      {
+        id: 'ssc_board_full',
+        label: 'এসএসসি বোর্ড (পূর্ণ ১০০ নম্বর)',
+        description: '১১টি সৃজনশীল (ক:২, খ:৪, গ:৪ — উত্তর ৭টি = ৭০) + ৩০টি MCQ',
+        cqCount: 11,
+        shortCount: 0,
+        mcqCount: 30,
+        englishItemCount: 0,
+        duration: '৩ ঘণ্টা',
+        totalMarksNote: '১০০ নম্বর (৭০+৩০)',
+      },
+      {
+        id: 'ssc_model_50',
+        label: 'মডেল টেস্ট (৫০ নম্বর)',
+        description: '৪টি সৃজনশীল (ক-খ-গ) + ১০টি MCQ',
+        cqCount: 4,
+        shortCount: 0,
+        mcqCount: 10,
+        englishItemCount: 0,
+        duration: '১ ঘণ্টা ৩০ মিনিট',
+        totalMarksNote: '৫০ নম্বর',
+      },
+    ];
+  }
+
+  return [
+    {
+      id: 'ssc_board_full',
+      label: 'এসএসসি বোর্ড (পূর্ণ ১০০ নম্বর)',
+      description: '১১টি সৃজনশীল (উত্তর ৭টি = ৭০) + ৩০টি MCQ (৩০ নম্বর)',
+      cqCount: 11,
+      shortCount: 0,
+      mcqCount: 30,
+      englishItemCount: 0,
+      duration: '৩ ঘণ্টা',
+      totalMarksNote: '১০০ নম্বর (৭০+৩০)',
+    },
+    {
+      id: 'ssc_model_50',
+      label: 'মডেল টেস্ট / শ্রেণি মূল্যায়ন',
+      description: '৪টি সৃজনশীল + ৫টি সংক্ষিপ্ত + ১০টি MCQ',
+      cqCount: 4,
+      shortCount: 5,
+      mcqCount: 10,
+      englishItemCount: 0,
+      duration: '১ ঘণ্টা ৩০ মিনিট',
+      totalMarksNote: '৬০ নম্বর',
+    },
+  ];
+}
+
+function withSscBoardChapters(chaptersByClass: Record<string, string[]>): Record<string, string[]> {
+  const sscList = chaptersByClass['৯ম-১০ম শ্রেণি (এসএসসি)'];
+  if (!sscList) return chaptersByClass;
+  return {
+    ...chaptersByClass,
+    'এসএসসি বোর্ড পরীক্ষা (বোর্ড স্ট্যান্ডার্ড)': sscList,
+  };
+}
+
+const RAW_SUBJECT_PRESETS: SubjectPreset[] = [
   {
     id: 'bangla_1st',
     name: 'বাংলা ১ম পত্র',
@@ -137,31 +386,6 @@ export const SUBJECT_PRESETS: SubjectPreset[] = [
         'সহপাঠ (উপন্যাস): কাকতাড়ুয়া — সেলিনা হোসেন',
         'সহপাঠ (নাটক): বহিপীর — সৈয়দ ওয়ালীউল্লাহ্',
       ],
-      '১১শ-১২শ শ্রেণি (এইচএসসি)': [
-        'গদ্য: অপরিচিতা — রবীন্দ্রনাথ ঠাকুর',
-        'গদ্য: বিলাসী — শরৎচন্দ্র চট্টোপাধ্যায়',
-        'গদ্য: আমার পথ — কাজী নজরুল ইসলাম',
-        'গদ্য: মানব-কল্যাণ — আবুল ফজল',
-        'গদ্য: মাসি-পিসি — মানিক বন্দ্যোপাধ্যায়',
-        'গদ্য: বায়ান্নর দিনগুলো — শেখ মুজিবুর রহমান',
-        'গদ্য: রেইনকোট — আখতারুজ্জামান ইলিয়াস',
-        'কবিতা: সোনার তরী — রবীন্দ্রনাথ ঠাকুর',
-        'কবিতা: বিদ্রোহী — কাজী নজরুল ইসলাম',
-        'কবিতা: প্রতিদান — জসীমউদ্‌দীন',
-        'কবিতা: তাহারেই পড়ে মনে — সুফিয়া কামাল',
-        'কবিতা: ফেব্রুয়ারি ১৯৬৯ — শামসুর রাহমান',
-        'সহপাঠ: লালসালু (উপন্যাস) ও সিরাজউদ্দৌলা (নাটক)',
-      ],
-      '৫ম শ্রেণি (প্রাথমিক)': [
-        'এই দেশ এই মানুষ',
-        'সংকল্প — কাজী নজরুল ইসলাম',
-        'সুন্দরবনের প্রাণী',
-        'হাতি আর শেয়ালের গল্প',
-        'ফুটবল খেলোয়াড় — জসীমউদ্‌দীন',
-        'বীরের রক্তে স্বাধীন এ দেশ',
-        'শখের মৃৎশিল্প',
-        'স্মরণীয় যাঁরা চিরদিন',
-      ],
     },
   },
   {
@@ -227,20 +451,6 @@ export const SUBJECT_PRESETS: SubjectPreset[] = [
         'নির্মিতি অংশ: ব্যক্তিগত পত্র, আবেদনপত্র ও মানপত্র',
         'নির্মিতি অংশ: প্রতিবেদন প্রণয়ন',
         'নির্মিতি অংশ: প্রবন্ধ / রচনা লিখন',
-      ],
-      '১১শ-১২শ শ্রেণি (এইচএসসি)': [
-        'বাংলা উচ্চারণের নিয়ম ও বাংলা বানানের নিয়ম',
-        'বাংলা ভাষার ব্যাকরণিক শব্দশ্রেণি',
-        'বাংলা শব্দগঠন: উপসর্গ, প্রত্যয় ও সমাস',
-        'বাক্যতত্ত্ব ও বাংলা ভাষার অপপ্রয়োগ-শুদ্ধপ্রয়োগ',
-        'নির্মিতি: পারিভাষিক শব্দ, অনুবাদ, দিনলিপি ও অভিজ্ঞতা বর্ণনা',
-        'নির্মিতি: ভাষণ, প্রতিবেদন, বৈদ্যুতিক চিঠি, আবেদনপত্র, সারাংশ-ভাবসম্প্রসারণ, সংলাপ ও প্রবন্ধ',
-      ],
-      '৫ম শ্রেণি (প্রাথমিক)': [
-        'পদ প্রকরণ ও ক্রিয়ার কাল',
-        'বিপরীত শব্দ, সমার্থক শব্দ ও এক কথায় প্রকাশ',
-        'বিরামচিহ্ন ও যুক্তবর্ণ',
-        'ফরম পূরণ, দরখাস্ত ও রচনা লিখন',
       ],
     },
   },
@@ -310,25 +520,6 @@ export const SUBJECT_PRESETS: SubjectPreset[] = [
         'Unit 14: Pleasure and Purpose / Environment and Nature',
         'Unit 15: Education and Life',
       ],
-      '১১শ-১২শ শ্রেণি (এইচএসসি)': [
-        'Unit 1: People or Institutions Making History',
-        'Unit 2: Dreams',
-        'Unit 3: Lifestyle',
-        'Unit 4: Adolescence',
-        'Unit 5: Youthful Achievers',
-        'Unit 6: Relationships',
-        'Unit 7: Human Rights',
-        'Unit 8: Environment and Nature',
-        'Unit 9: Myths and Literature',
-        'Unit 10: Education and Life',
-        'Unit 11: Tours and Travels',
-        'Unit 12: Peace and Conflict',
-      ],
-      '৫ম শ্রেণি (প্রাথমিক)': [
-        'Unit 1-5: Greetings, Days, Months & Saikat’s Family',
-        'Unit 6-12: Eat Healthy, Cyclones, St. Martin’s Island',
-        'Unit 13-25: Telling the Time, Liberation War Museum & Story',
-      ],
     },
   },
   {
@@ -385,21 +576,6 @@ export const SUBJECT_PRESETS: SubjectPreset[] = [
         'Composition 13: Formal Letter / Complaint / Notice / Email',
         'Composition 14: Paragraph Writing',
         'Composition 15: Composition / Essay Writing',
-      ],
-      '১১শ-১২শ শ্রেণি (এইচএসসি)': [
-        'Grammar: Prepositions & Special Uses of Words and Phrases',
-        'Grammar: Completing Sentences & Right Form of Verbs',
-        'Grammar: Narrative Style (Narration)',
-        'Grammar: Use of Modifiers',
-        'Grammar: Sentence Connectors & Pronoun Reference',
-        'Grammar: Synonyms-Antonyms & Punctuation',
-        'Composition: Formal Letter / Application / Email & Report Writing',
-        'Composition: Paragraph & Essay Composition',
-      ],
-      '৫ম শ্রেণি (প্রাথমিক)': [
-        'Wh-Questions & Tense',
-        'Rearranging Words, Punctuation & Capitalization',
-        'Form Completion, Letter & Short Composition',
       ],
     },
   },
@@ -463,34 +639,6 @@ export const SUBJECT_PRESETS: SubjectPreset[] = [
         '১৬শ অধ্যায়: পরিমিতি',
         '১৭শ অধ্যায়: পরিসংখ্যান',
       ],
-      '১১শ-১২শ শ্রেণি (এইচএসসি)': [
-        '১ম পত্র: ম্যাট্রিক্স ও নির্ণায়ক',
-        '১ম পত্র: ভেক্টর',
-        '১ম পত্র: সরলরেখা',
-        '১ম পত্র: বৃত্ত',
-        '১ম পত্র: বিন্যাস ও সমাবেশ',
-        '১ম পত্র: ত্রিকোণমিতিক অনুপাত ও সংযুক্ত কোণ',
-        '১ম পত্র: ফাংশন ও ফাংশনের লেখচিত্র',
-        '১ম পত্র: অন্তরীকরণ (Differentiation)',
-        '১ম পত্র: যোগজীকরণ (Integration)',
-        '২য় পত্র: বাস্তব সংখ্যা ও অসমতা',
-        '২য় পত্র: জটিল সংখ্যা',
-        '২য় পত্র: বহুপদী ও বহুপদী সমীকরণ',
-        '২য় পত্র: দ্বিপদী বিস্তৃতি',
-        '২য় পত্র: কণিক',
-        '২য় পত্র: বিপরীত ত্রিকোণমিতিক ফাংশন ও সমীকরণ',
-        '২য় পত্র: স্থিতিবিদ্যা ও সমতলে বস্তুকণার গতি',
-        '২য় পত্র: বিস্তার পরিমাপ ও সম্ভাবনা',
-      ],
-      '৫ম শ্রেণি (প্রাথমিক)': [
-        'গুণ ও ভাগ',
-        'চার প্রক্রিয়া সম্পর্কিত সমস্যাবলি',
-        'গাণিতিক প্রতীক',
-        'গুণিতক ও গুণনীয়ক',
-        'ভগ্নাংশ ও দশমিক ভগ্নাংশ',
-        'গড় ও শতকরা',
-        'জ্যামিতি, পরিমাপ, সময় ও উপাত্ত বিন্যস্তকরণ',
-      ],
     },
   },
   {
@@ -513,14 +661,6 @@ export const SUBJECT_PRESETS: SubjectPreset[] = [
         '১২শ অধ্যায়: সমতলীয় ভেক্টর',
         '১৩শ অধ্যায়: ঘন জ্যামিতি',
         '১৪শ অধ্যায়: সম্ভাবনা',
-      ],
-      '১১শ-১২শ শ্রেণি (এইচএসসি)': [
-        '১ম পত্র: ম্যাট্রিক্স ও নির্ণায়ক',
-        '১ম পত্র: ভেক্টর ও সরলরেখা',
-        '১ম পত্র: বৃত্ত, বিন্যাস ও সমাবেশ',
-        '১ম পত্র: অন্তরীকরণ ও যোগজীকরণ',
-        '২য় পত্র: জটিল সংখ্যা, বহুপদী ও দ্বিপদী বিস্তৃতি',
-        '২য় পত্র: কণিক, স্থিতিবিদ্যা, গতিবিদ্যা ও সম্ভাবনা',
       ],
     },
   },
@@ -593,21 +733,6 @@ export const SUBJECT_PRESETS: SubjectPreset[] = [
         '১৩শ অধ্যায়: সবাই কাছাকাছি',
         '১৪শ অধ্যায়: জীবন বাঁচাতে বিজ্ঞান',
       ],
-      '১১শ-১২শ শ্রেণি (এইচএসসি)': [
-        'পরিবেশ বিজ্ঞান ও বাস্তুসংস্থান',
-        'জৈব অণু, এনজাইম ও শ্বসন',
-      ],
-      '৫ম শ্রেণি (প্রাথমিক)': [
-        'আমাদের পরিবেশ',
-        'পরিবেশ দূষণ',
-        'জীবনের জন্য পানি',
-        'বায়ু',
-        'পদার্থ ও শক্তি',
-        'সুস্থ জীবনের জন্য খাদ্য',
-        'স্বাস্থ্যবিধি',
-        'মহাবিশ্ব ও আমাদের জীবনে প্রযুক্তি',
-        'আবহাওয়া, জলবায়ু ও জনসংখ্যা',
-      ],
     },
   },
   {
@@ -631,23 +756,6 @@ export const SUBJECT_PRESETS: SubjectPreset[] = [
         '১৩শ অধ্যায়: আধুনিক পদার্থবিজ্ঞান ও ইলেকট্রনিক্স',
         '১৪শ অধ্যায়: জীবন বাঁচাতে পদার্থবিজ্ঞান',
       ],
-      '১১শ-১২শ শ্রেণি (এইচএসসি)': [
-        '১ম পত্র: ভৌতজগৎ ও পরিমাপ',
-        '১ম পত্র: ভেক্টর',
-        '১ম পত্র: গতিবিদ্যা',
-        '১ম পত্র: নিউটনীয় বলবিদ্যা',
-        '১ম পত্র: কাজ, শক্তি ও ক্ষমতা',
-        '১ম পত্র: মহাকর্ষ ও অভিকর্ষ',
-        '১ম পত্র: পদার্থের গাঠনিক ধর্ম',
-        '১ম পত্র: পর্যাবৃত্ত গতি ও তরঙ্গ',
-        '১ম পত্র: আদর্শ গ্যাস ও গ্যাসের গতিতত্ত্ব',
-        '২য় পত্র: তাপগতিবিদ্যা',
-        '২য় পত্র: স্থির তড়িৎ ও চল তড়িৎ',
-        '২য় পত্র: তড়িৎ প্রবাহের চৌম্বক ক্রিয়া ও চুম্বকত্ব',
-        '২য় পত্র: তাড়িতচৌম্বক আবেশ ও পরিবর্তী প্রবাহ',
-        '২য় পত্র: জ্যামিতিক ও ভৌত আলোকবিজ্ঞান',
-        '২য় পত্র: আধুনিক পদার্থবিজ্ঞানের সূচনা, পরমাণু মডেল, সেমিকন্ডাক্টর ও জ্যোতির্বিজ্ঞান',
-      ],
     },
   },
   {
@@ -668,18 +776,6 @@ export const SUBJECT_PRESETS: SubjectPreset[] = [
         '১০ম অধ্যায়: খনিজ সম্পদ: ধাতু-অধাতু',
         '১১শ অধ্যায়: খনিজ সম্পদ: জীবাশ্ম',
         '১২শ অধ্যায়: আমাদের জীবনে রসায়ন',
-      ],
-      '১১শ-১২শ শ্রেণি (এইচএসসি)': [
-        '১ম পত্র: ল্যাবরেটরির নিরাপদ ব্যবহার',
-        '১ম পত্র: গুণগত রসায়ন',
-        '১ম পত্র: মৌলের পর্যায়বৃত্ত ধর্ম ও রাসায়নিক বন্ধন',
-        '১ম পত্র: রাসায়নিক পরিবর্তন',
-        '১ম পত্র: কর্মমুখী রসায়ন',
-        '২য় পত্র: পরিবেশ রসায়ন',
-        '২য় পত্র: জৈব রসায়ন',
-        '২য় পত্র: পরিমাণগত রসায়ন',
-        '২য় পত্র: তড়িৎ রসায়ন',
-        '২য় পত্র: অর্থনৈতিক রসায়ন',
       ],
     },
   },
@@ -703,17 +799,6 @@ export const SUBJECT_PRESETS: SubjectPreset[] = [
         '১২শ অধ্যায়: জীবের বংশগতি ও বিবর্তন',
         '১৩শ অধ্যায়: জীবের পরিবেশ',
         '১৪শ অধ্যায়: জীবপ্রযুক্তি',
-      ],
-      '১১শ-১২শ শ্রেণি (এইচএসসি)': [
-        '১ম পত্র: কোষ ও এর গঠন এবং কোষ বিভাজন',
-        '১ম পত্র: কোষ রসায়ন ও অণুজীব',
-        '১ম পত্র: শৈবাল-ছত্রাক, ব্রায়োফাইটা ও টেরিডোফাইটা',
-        '১ম পত্র: নগ্নবীজী ও আবৃতবীজী উদ্ভিদ, টিস্যু ও টিস্যুতন্ত্র',
-        '১ম পত্র: উদ্ভিদ শারীরতত্ত্ব ও উদ্ভিদ প্রজনন',
-        '১ম পত্র: জীবপ্রযুক্তি ও জীবের পরিবেশ',
-        '২য় পত্র: প্রাণীর বিভিন্নতা ও শ্রেণিবিন্যাস এবং প্রাণীর পরিচিতি',
-        '২য় পত্র: মানব শারীরতত্ত্ব (পরিপাক, রক্ত ও সঞ্চালন, শ্বসন, রেচন, চলন, সমন্বয়)',
-        '২য় পত্র: মানব জীবনের ধারাবাহিকতা, দেহের প্রতিরক্ষা ও জিনতত্ত্ব-বিবর্তন',
       ],
     },
   },
@@ -749,15 +834,7 @@ export const SUBJECT_PRESETS: SubjectPreset[] = [
         '৩য় অধ্যায়: আমার শিক্ষায় ইন্টারনেট',
         '৪র্থ অধ্যায়: আমার লেখালেখি ও হিসাব',
         '৫ম অধ্যায়: মাল্টিমিডিয়া ও গ্রাফিক্স',
-        '৬ষ্ঠ অধ্যায়: ডেটাবেজ এর ব্যবহার / প্রোগ্রামিং পরিচিতি',
-      ],
-      '১১শ-১২শ শ্রেণি (এইচএসসি)': [
-        '১ম অধ্যায়: তথ্য ও যোগাযোগ প্রযুক্তি: বিশ্ব ও বাংলাদেশ প্রেক্ষিত',
-        '২য় অধ্যায়: কমিউনিকেশন সিস্টেমস ও নেটওয়ার্কিং',
-        '৩য় অধ্যায়: সংখ্যা পদ্ধতি ও ডিজিটাল ডিভাইস',
-        '৪র্থ অধ্যায়: ওয়েব ডিজাইন পরিচিতি ও HTML',
-        '৫ম অধ্যায়: প্রোগ্রামিং ভাষা (C)',
-        '৬ষ্ঠ অধ্যায়: ডেটাবেজ ম্যানেজমেন্ট সিস্টেম',
+        '৬ষ্ঠ অধ্যায়: ডেটাবেজ এর ব্যবহার',
       ],
     },
   },
@@ -846,7 +923,7 @@ export const SUBJECT_PRESETS: SubjectPreset[] = [
         '৬ষ্ঠ অধ্যায়: মধ্যযুগে বাংলার রাজনৈতিক ইতিহাস',
         '৭ম অধ্যায়: মধ্যযুগে বাংলার সামাজিক, অর্থনৈতিক ও সাংস্কৃতিক ইতিহাস',
         '৮ম অধ্যায়: বাংলায় ইংরেজ শাসনের সূচনাপর্ব',
-        '৯ম অধ্যায়: ইংরেজ শাসনামলে বাংলায় স্বাধিকার আন্দোলন ও সংস্কার',
+        '৯ম অধ্যায়: ইংরেজ শাসনামলে বাংলায় প্রতিরোধ, নবজাগরণ ও সংস্কার আন্দোলন',
         '১০ম অধ্যায়: ইংরেজ শাসনামলে বাংলার স্বাধিকার আন্দোলন',
         '১১শ অধ্যায়: ভাষা আন্দোলন ও পরবর্তী রাজনৈতিক ঘটনাপ্রবাহ',
         '১২শ অধ্যায়: সামরিক শাসন ও স্বাধিকার আন্দোলন (১৯৫৮-১৯৬৯)',
@@ -1146,7 +1223,42 @@ export const SUBJECT_PRESETS: SubjectPreset[] = [
       ],
     },
   },
+  {
+    id: 'physical_education',
+    name: 'শারীরিক শিক্ষা, স্বাস্থ্য বিজ্ঞান ও খেলাধুলা',
+    category: 'general',
+    chaptersByClass: {
+      '৯ম-১০ম শ্রেণি (এসএসসি)': [
+        '১ম অধ্যায়: সুস্থ জীবনের জন্য শারীরিক শিক্ষা',
+        '২য় অধ্যায়: শারীরিক সক্ষমতা',
+        '৩য় অধ্যায়: মানসিক স্বাস্থ্য ও অবসাদ',
+        '৪র্থ অধ্যায়: বয়ঃসন্ধিকাল ও প্রজনন স্বাস্থ্য',
+        '৫ম অধ্যায়: সুস্থ থাকার জন্য পুষ্টি',
+        '৬ষ্ঠ অধ্যায়: মাদকাসক্তি ও এইডস',
+        '৭ম অধ্যায়: বয়ঃসন্ধিকালে প্রজনন স্বাস্থ্যরক্ষা ও সচেতনতা',
+        '৮ম অধ্যায়: দলগত খেলা ও অ্যাথলেটিক্স',
+      ],
+    },
+  },
+  {
+    id: 'career_education',
+    name: 'ক্যারিয়ার শিক্ষা',
+    category: 'general',
+    chaptersByClass: {
+      '৯ম-১০ম শ্রেণি (এসএসসি)': [
+        '১ম অধ্যায়: আমি ও আমার ক্যারিয়ার',
+        '২য় অধ্যায়: ক্যারিয়ার গঠনে গুণ ও দক্ষতা',
+        '৩য় অধ্যায়: ক্যারিয়ার গঠনে যোগাযোগ',
+        '৪র্থ অধ্যায়: ক্যারিয়ার গঠনে আমার করণীয়',
+      ],
+    },
+  },
 ];
+
+export const SUBJECT_PRESETS: SubjectPreset[] = RAW_SUBJECT_PRESETS.map((sub) => ({
+  ...sub,
+  chaptersByClass: withSscBoardChapters(sub.chaptersByClass),
+}));
 
 export const ENGLISH_GRAMMAR_TOPICS = [
   'Gap Filling (With/Without Clues)',

@@ -38,6 +38,20 @@ async function svgToImage(svgString: string): Promise<HTMLImageElement | null> {
   }
 }
 
+async function loadDataUrlImage(dataUrl: string): Promise<HTMLImageElement | null> {
+  try {
+    if (!dataUrl || !dataUrl.startsWith('data:image/')) return null;
+    return await new Promise<HTMLImageElement>((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = (err) => reject(err);
+      img.src = dataUrl;
+    });
+  } catch {
+    return null;
+  }
+}
+
 function wrapLines(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
   const paragraphs = text.split('\n');
   const lines: string[] = [];
@@ -383,11 +397,29 @@ class PdfPaginator {
     this.y += 12;
   }
 
-  finalizeFooters() {
+  finalizeFooters(options?: { footerText?: string; watermarkText?: string }) {
     const total = this.pages.length;
+    const footerLabel =
+      options?.footerText?.trim() || 'জাতীয় শিক্ষাক্রম (NCTB) অনুসারী প্রশ্ন ও হ্যান্ড নোট';
+    const watermark = options?.watermarkText?.trim();
+
     this.pages.forEach((canvas, idx) => {
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
+
+      if (watermark) {
+        ctx.save();
+        ctx.translate(PAGE_W / 2, PAGE_H / 2);
+        ctx.rotate(-Math.PI / 5);
+        ctx.globalAlpha = 0.055;
+        ctx.font = `700 68px ${FONT_FAMILY}`;
+        ctx.fillStyle = '#0F172A';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(watermark, 0, 0);
+        ctx.restore();
+      }
+
       ctx.strokeStyle = '#E2E8F0';
       ctx.lineWidth = 1;
       ctx.beginPath();
@@ -399,7 +431,7 @@ class PdfPaginator {
       ctx.fillStyle = '#64748B';
       ctx.textBaseline = 'top';
       ctx.textAlign = 'left';
-      ctx.fillText('জাতীয় শিক্ষাক্রম (NCTB) অনুসারী প্রশ্ন ও হ্যান্ড নোট', MARGIN_X, PAGE_H - 46);
+      ctx.fillText(footerLabel, MARGIN_X, PAGE_H - 46);
 
       ctx.textAlign = 'right';
       ctx.fillText(`পৃষ্ঠা ${toBnDigits(idx + 1)} / ${toBnDigits(total)}`, PAGE_W - MARGIN_X, PAGE_H - 46);
@@ -452,6 +484,19 @@ export async function downloadQuestionPaperPdf(
         : 'English Special: Grammar & Vocabulary';
 
   const paginator = new PdfPaginator();
+
+  // Optional Institution Logo
+  if (paper.logoDataUrl) {
+    const logoImg = await loadDataUrlImage(paper.logoDataUrl);
+    if (logoImg) {
+      const maxH = 74;
+      const ratio = logoImg.naturalWidth && logoImg.naturalHeight ? logoImg.naturalWidth / logoImg.naturalHeight : 1;
+      const drawH = maxH;
+      const drawW = Math.min(180, Math.round(drawH * ratio));
+      paginator.ctx.drawImage(logoImg, (PAGE_W - drawW) / 2, paginator.y, drawW, drawH);
+      paginator.y += drawH + 10;
+    }
+  }
 
   // Institutional Header
   paginator.drawTextLines(paper.institutionName, {
@@ -739,7 +784,10 @@ export async function downloadQuestionPaperPdf(
     }
   }
 
-  paginator.finalizeFooters();
+  paginator.finalizeFooters({
+    footerText: paper.footerText,
+    watermarkText: paper.watermarkText,
+  });
 
   // Assemble multi-page A4 PDF
   const pdf = new jsPDF({
@@ -764,6 +812,345 @@ export async function downloadQuestionPaperPdf(
   const suffix = mode === 'paper' ? 'প্রশ্নপত্র' : mode === 'handnote' ? 'হ্যান্ড_নোট_উত্তর' : 'প্রশ্ন_ও_হ্যান্ড_নোট';
   a.href = url;
   a.download = `${safeSub}_${suffix}.pdf`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+/**
+ * Student Hand-Note Booklet / Lecture Sheet PDF
+ * Focuses strictly on Core Ideas, Formulas/Equations, Bullet Notes, Memory Tips, and Diagrams.
+ */
+export async function downloadHandNoteBookletPdf(paper: GeneratedQuestionPaper): Promise<void> {
+  if (typeof document !== 'undefined' && document.fonts?.ready) {
+    await document.fonts.ready;
+  }
+
+  const paginator = new PdfPaginator();
+
+  if (paper.logoDataUrl) {
+    const logoImg = await loadDataUrlImage(paper.logoDataUrl);
+    if (logoImg) {
+      const drawH = 68;
+      const ratio = logoImg.naturalWidth && logoImg.naturalHeight ? logoImg.naturalWidth / logoImg.naturalHeight : 1;
+      const drawW = Math.min(160, Math.round(drawH * ratio));
+      paginator.ctx.drawImage(logoImg, (PAGE_W - drawW) / 2, paginator.y, drawW, drawH);
+      paginator.y += drawH + 10;
+    }
+  }
+
+  paginator.drawTextLines(paper.institutionName, {
+    x: PAGE_W / 2,
+    fontSize: 28,
+    fontWeight: '700',
+    color: '#0F172A',
+    align: 'center',
+    lineHeight: 38,
+  });
+
+  paginator.drawTextLines(`লেকচার শিট ও হ্যান্ড-নোট বুকলেট — ${paper.subject}`, {
+    x: PAGE_W / 2,
+    fontSize: 21,
+    fontWeight: '700',
+    color: '#065F46',
+    align: 'center',
+    lineHeight: 30,
+  });
+
+  paginator.drawTextLines(
+    `শ্রেণি: ${paper.classLevel}  ·  অধ্যায়: ${paper.chapter}`,
+    {
+      x: PAGE_W / 2,
+      fontSize: 18,
+      color: '#475569',
+      align: 'center',
+      lineHeight: 26,
+    }
+  );
+
+  paginator.y += 8;
+  paginator.ctx.strokeStyle = '#059669';
+  paginator.ctx.lineWidth = 2;
+  paginator.ctx.beginPath();
+  paginator.ctx.moveTo(MARGIN_X, paginator.y);
+  paginator.ctx.lineTo(PAGE_W - MARGIN_X, paginator.y);
+  paginator.ctx.stroke();
+  paginator.y += 16;
+
+  let noteNum = 1;
+
+  for (const cq of paper.cqQuestions) {
+    paginator.drawSectionHeader(
+      `টপিক ${toBnDigits(noteNum++)}: ${cq.topicTag || `প্রশ্ন ${toBnDigits(cq.number)}`}`,
+      `সৃজনশীল কনসেপ্ট নোট`
+    );
+    if (cq.svgDiagram) {
+      await paginator.drawSvgDiagram(cq.svgDiagram, cq.diagramCaption);
+    }
+    for (const sq of cq.subQuestions) {
+      paginator.drawHandNote(
+        sq.handNote,
+        `(${sq.label}) ${sq.cognitiveLevel} — ${cleanLatexToUnicode(sq.question)}`,
+        0
+      );
+    }
+  }
+
+  if (paper.shortQuestions.length > 0) {
+    paginator.drawSectionHeader('গুরুত্বপূর্ণ কনসেপ্ট ও সংক্ষিপ্ত নোট', `${toBnDigits(paper.shortQuestions.length)}টি পয়েন্ট`);
+    for (const sq of paper.shortQuestions) {
+      if (sq.svgDiagram) {
+        await paginator.drawSvgDiagram(sq.svgDiagram, sq.diagramCaption);
+      }
+      paginator.drawHandNote(
+        sq.handNote,
+        `${toBnDigits(sq.number)}। ${cleanLatexToUnicode(sq.question)}`,
+        0
+      );
+    }
+  }
+
+  if (paper.mcqQuestions.length > 0) {
+    paginator.drawSectionHeader('বহুনির্বাচনী কুইক ফ্যাক্টস ও সূত্র নোট', `${toBnDigits(paper.mcqQuestions.length)}টি ফ্যাক্ট`);
+    for (const mcq of paper.mcqQuestions) {
+      const correctOpt = mcq.options.find((o) => o.label === mcq.correctLabel);
+      const ansText = correctOpt ? `${mcq.correctLabel}) ${correctOpt.text}` : mcq.correctLabel;
+      paginator.drawHandNote(
+        mcq.handNote,
+        `${toBnDigits(mcq.number)}। সঠিক উত্তর (${cleanLatexToUnicode(ansText)}) — ${cleanLatexToUnicode(mcq.question)}`,
+        0
+      );
+    }
+  }
+
+  if (paper.englishItems.length > 0) {
+    paginator.drawSectionHeader('Grammar, Passage ও রচনা নোট', `${toBnDigits(paper.englishItems.length)}টি আইটেম`);
+    for (const item of paper.englishItems) {
+      paginator.drawHandNote(
+        item.handNote,
+        `${toBnDigits(item.number)}। [${item.category}] ${cleanLatexToUnicode(item.correctAnswer)}`,
+        0
+      );
+    }
+  }
+
+  paginator.finalizeFooters({
+    footerText: paper.footerText || `${paper.institutionName} · স্টুডেন্ট হ্যান্ড নোট বুকলেট`,
+    watermarkText: paper.watermarkText,
+  });
+
+  const pdf = new jsPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: 'a4',
+    compress: true,
+  });
+
+  paginator.pages.forEach((canvas, idx) => {
+    if (idx > 0) pdf.addPage('a4', 'portrait');
+    pdf.addImage(canvas.toDataURL('image/jpeg', 0.94), 'JPEG', 0, 0, 210, 297, undefined, 'FAST');
+  });
+
+  const blob = pdf.output('blob');
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  const safeSub = paper.subject.replace(/\s+/g, '_');
+  a.href = url;
+  a.download = `${safeSub}_হ্যান্ড_নোট_বুকলেট.pdf`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+/**
+ * Printable A4 OMR Bubble Sheet PDF matching the paper's MCQ count (minimum 20 bubbles).
+ */
+export async function downloadOmrSheetPdf(paper: GeneratedQuestionPaper): Promise<void> {
+  if (typeof document !== 'undefined' && document.fonts?.ready) {
+    await document.fonts.ready;
+  }
+
+  const totalMcq = Math.max(20, Math.min(100, paper.mcqQuestions.length || 30));
+  const paginator = new PdfPaginator();
+  const ctx = paginator.ctx;
+
+  // Corner fiducial marks for crisp photo/OMR alignment
+  const drawFiducials = (pageCtx: CanvasRenderingContext2D) => {
+    pageCtx.fillStyle = '#0F172A';
+    const sz = 20;
+    pageCtx.fillRect(36, 36, sz, sz);
+    pageCtx.fillRect(PAGE_W - 36 - sz, 36, sz, sz);
+    pageCtx.fillRect(36, PAGE_H - 36 - sz, sz, sz);
+    pageCtx.fillRect(PAGE_W - 36 - sz, PAGE_H - 36 - sz, sz, sz);
+  };
+  drawFiducials(ctx);
+
+  if (paper.logoDataUrl) {
+    const logoImg = await loadDataUrlImage(paper.logoDataUrl);
+    if (logoImg) {
+      const drawH = 56;
+      const ratio = logoImg.naturalWidth && logoImg.naturalHeight ? logoImg.naturalWidth / logoImg.naturalHeight : 1;
+      const drawW = Math.min(140, Math.round(drawH * ratio));
+      ctx.drawImage(logoImg, (PAGE_W - drawW) / 2, paginator.y, drawW, drawH);
+      paginator.y += drawH + 8;
+    }
+  }
+
+  paginator.drawTextLines(paper.institutionName, {
+    x: PAGE_W / 2,
+    fontSize: 28,
+    fontWeight: '700',
+    color: '#0F172A',
+    align: 'center',
+    lineHeight: 36,
+  });
+  paginator.drawTextLines(`OMR উত্তরপত্র (MCQ Bubble Sheet) — ${paper.examTitle} (${paper.setCode})`, {
+    x: PAGE_W / 2,
+    fontSize: 20,
+    fontWeight: '700',
+    color: '#065F46',
+    align: 'center',
+    lineHeight: 28,
+  });
+  paginator.drawTextLines(
+    `শ্রেণি: ${paper.classLevel}  ·  বিষয়: ${paper.subject}  ·  মোট MCQ: ${toBnDigits(totalMcq)}টি`,
+    {
+      x: PAGE_W / 2,
+      fontSize: 17,
+      color: '#475569',
+      align: 'center',
+      lineHeight: 24,
+    }
+  );
+
+  paginator.y += 10;
+  // Student Info Box
+  const infoBoxY = paginator.y;
+  const infoBoxH = 128;
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = 1.8;
+  ctx.strokeRect(MARGIN_X, infoBoxY, CONTENT_W, infoBoxH);
+
+  ctx.font = `600 18px ${FONT_FAMILY}`;
+  ctx.fillStyle = '#0F172A';
+  ctx.textAlign = 'left';
+  ctx.fillText('শিক্ষার্থীর নাম: _____________________________________________', MARGIN_X + 20, infoBoxY + 22);
+  ctx.fillText('রোল নম্বর: ___________________', MARGIN_X + 20, infoBoxY + 62);
+  ctx.fillText('রেজিস্ট্রেশন / শ্রেণি: ___________________', MARGIN_X + 430, infoBoxY + 62);
+  ctx.font = `normal 15px ${FONT_FAMILY}`;
+  ctx.fillStyle = '#475569';
+  ctx.fillText('নির্দেশনা: সঠিক বৃত্তটি (ক/খ/গ/ঘ) কালো বলপয়েন্ট কলম দিয়ে সম্পূর্ণ ভরাট করো। একাধিক বৃত্ত ভরাট করলে উত্তর বাতিল হবে।', MARGIN_X + 20, infoBoxY + 98);
+
+  paginator.y = infoBoxY + infoBoxH + 24;
+
+  // Bubble grid: 3 columns, 25 rows per page max -> 75 per page!
+  const cols = totalMcq <= 40 ? 2 : 3;
+  const colGap = 28;
+  const colW = (CONTENT_W - colGap * (cols - 1)) / cols;
+  const rowH = 44;
+  const rowsPerColPerPage = Math.floor((PAGE_H - MARGIN_BOTTOM - paginator.y - 40) / rowH);
+  const itemsPerPage = rowsPerColPerPage * cols;
+  const labels: Array<'ক' | 'খ' | 'গ' | 'ঘ'> = ['ক', 'খ', 'গ', 'ঘ'];
+
+  for (let startIdx = 0; startIdx < totalMcq; startIdx += itemsPerPage) {
+    if (startIdx > 0) {
+      paginator.addPage();
+      drawFiducials(paginator.ctx);
+      paginator.y = MARGIN_TOP + 12;
+    }
+
+    const pageCtx = paginator.ctx;
+    const gridTopY = paginator.y;
+    const endIdx = Math.min(totalMcq, startIdx + itemsPerPage);
+    const countOnPage = endIdx - startIdx;
+    const rowsNeeded = Math.ceil(countOnPage / cols);
+
+    for (let c = 0; c < cols; c++) {
+      const colX = MARGIN_X + c * (colW + colGap);
+      // Column header bar
+      pageCtx.fillStyle = '#F1F5F9';
+      pageCtx.strokeStyle = '#94A3B8';
+      pageCtx.lineWidth = 1.2;
+      pageCtx.fillRect(colX, gridTopY, colW, 34);
+      pageCtx.strokeRect(colX, gridTopY, colW, 34);
+
+      pageCtx.font = `700 16px ${FONT_FAMILY}`;
+      pageCtx.fillStyle = '#0F172A';
+      pageCtx.textAlign = 'left';
+      pageCtx.fillText('নং', colX + 12, gridTopY + 8);
+      labels.forEach((lbl, lIdx) => {
+        const cx = colX + 74 + lIdx * Math.min(58, (colW - 88) / 4);
+        pageCtx.textAlign = 'center';
+        pageCtx.fillText(lbl, cx, gridTopY + 8);
+      });
+      pageCtx.textAlign = 'left';
+
+      for (let r = 0; r < rowsNeeded; r++) {
+        const qIndex = startIdx + c * rowsNeeded + r;
+        if (qIndex >= endIdx) continue;
+        const ry = gridTopY + 34 + r * rowH;
+
+        pageCtx.strokeStyle = '#CBD5E1';
+        pageCtx.lineWidth = 1;
+        pageCtx.strokeRect(colX, ry, colW, rowH);
+
+        if (r % 2 === 1) {
+          pageCtx.fillStyle = '#F8FAFC';
+          pageCtx.fillRect(colX + 1, ry + 1, colW - 2, rowH - 2);
+        }
+
+        pageCtx.font = `700 17px ${FONT_FAMILY}`;
+        pageCtx.fillStyle = '#0F172A';
+        pageCtx.textAlign = 'left';
+        pageCtx.fillText(`${toBnDigits(qIndex + 1)}`, colX + 12, ry + 13);
+
+        labels.forEach((lbl, lIdx) => {
+          const cx = colX + 74 + lIdx * Math.min(58, (colW - 88) / 4);
+          const cy = ry + rowH / 2;
+          pageCtx.beginPath();
+          pageCtx.arc(cx, cy, 14, 0, Math.PI * 2);
+          pageCtx.fillStyle = '#FFFFFF';
+          pageCtx.fill();
+          pageCtx.strokeStyle = '#334155';
+          pageCtx.lineWidth = 1.6;
+          pageCtx.stroke();
+
+          pageCtx.font = `600 13px ${FONT_FAMILY}`;
+          pageCtx.fillStyle = '#64748B';
+          pageCtx.textAlign = 'center';
+          pageCtx.textBaseline = 'middle';
+          pageCtx.fillText(lbl, cx, cy + 1);
+          pageCtx.textBaseline = 'top';
+        });
+      }
+    }
+  }
+
+  paginator.finalizeFooters({
+    footerText: paper.footerText || `${paper.institutionName} · OMR উত্তরপত্র`,
+    watermarkText: paper.watermarkText,
+  });
+
+  const pdf = new jsPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: 'a4',
+    compress: true,
+  });
+
+  paginator.pages.forEach((canvas, idx) => {
+    if (idx > 0) pdf.addPage('a4', 'portrait');
+    pdf.addImage(canvas.toDataURL('image/jpeg', 0.95), 'JPEG', 0, 0, 210, 297, undefined, 'FAST');
+  });
+
+  const blob = pdf.output('blob');
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  const safeSub = paper.subject.replace(/\s+/g, '_');
+  a.href = url;
+  a.download = `${safeSub}_OMR_Sheet.pdf`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);

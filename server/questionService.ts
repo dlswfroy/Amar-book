@@ -566,6 +566,7 @@ export async function generateQuestionPaper(rawBody: unknown) {
   const englishFocus = String(body.englishFocus || 'both');
   const englishTopics: string[] = Array.isArray(body.englishTopics) ? body.englishTopics : [];
   const customInstructions = String(body.customInstructions || '').trim();
+  const boardStyleMode = Boolean(body.boardStyleMode);
 
   const effectiveEnglishItems = usesSpecialItems ? englishItemCount : 0;
   const totalQuestions = cqCount + shortCount + mcqCount + effectiveEnglishItems;
@@ -730,6 +731,10 @@ ${syllabusStructureRule}
               : `* ইংরেজি ২য় পত্র Grammar ও Composition আইটেম (englishItems): ঠিক ${reqEng}টি (ফোকাস: ${englishFocus}, টপিক: ${englishTopics.length > 0 ? englishTopics.join(', ') : 'Gap Filling, Right Form of Verbs, Narration, Changing Sentences, Tag Questions, CV/Letter/Paragraph'})`
           : '* englishItems: খালি অ্যারে [] রাখো।';
 
+      const boardModeHint = boardStyleMode
+        ? '\n- এসএসসি বোর্ড ও টেস্ট পেপার স্টাইল: প্রশ্নগুলো বিগত এসএসসি বোর্ড পরীক্ষা (ঢাকা, রাজশাহী, চট্টগ্রাম, কুমিল্লা, সিলেট, যশোর, দিনাজপুর ও ময়মনসিংহ বোর্ড) এবং শীর্ষস্থানীয় ক্যাডেট ও স্কুলের টেস্ট পেপারের মানদণ্ডে উচ্চ-গুরুত্বপূর্ণ ও বিশ্লেষণধর্মী উদ্দীপকসহ তৈরি করো।'
+        : '';
+
       const userPrompt = `নিচের বিবরণ অনুযায়ী প্রশ্নপত্র ও হ্যান্ড-নোট তৈরি করো:
 
 - শ্রেণি: ${classLevel}
@@ -747,7 +752,7 @@ ${
   chunkMinDiagrams > 0
     ? `- ডায়াগ্রাম: অন্তত ${chunkMinDiagrams}টি প্রশ্নে svgDiagram দাও (${diagramTypeLabels.join(', ')})।`
     : '- ডায়াগ্রাম: svgDiagram খালি "" রাখো।'
-}${batchHint}${retryNotice}${customInstructions ? `\n- অতিরিক্ত নির্দেশনা: ${customInstructions}` : ''}
+}${boardModeHint}${batchHint}${retryNotice}${customInstructions ? `\n- অতিরিক্ত নির্দেশনা: ${customInstructions}` : ''}
 
 সব JSON ফিল্ড যথাযথভাবে পূরণ করো।`;
 
@@ -1011,6 +1016,7 @@ ${
     shortQuestions,
     mcqQuestions,
     englishItems,
+    boardStyleMode,
   };
 }
 
@@ -1252,6 +1258,425 @@ ${customInstructions ? `- ব্যবহারকারীর অতিরি�
     shortQuestions,
     mcqQuestions,
     englishItems,
+  };
+}
+
+const scriptGradingSchema = {
+  type: Type.OBJECT,
+  properties: {
+    studentDetectedName: { type: Type.STRING },
+    subject: { type: Type.STRING },
+    totalAwarded: { type: Type.NUMBER },
+    totalPossible: { type: Type.NUMBER },
+    gradeSummary: { type: Type.STRING },
+    overallFeedback: { type: Type.STRING },
+    items: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          questionLabel: { type: Type.STRING },
+          maxMarks: { type: Type.NUMBER },
+          awardedMarks: { type: Type.NUMBER },
+          studentSummary: { type: Type.STRING },
+          feedback: { type: Type.STRING },
+          mistakes: { type: Type.ARRAY, items: { type: Type.STRING } },
+          correctedAnswer: handNoteSchema,
+        },
+        required: [
+          'questionLabel',
+          'maxMarks',
+          'awardedMarks',
+          'studentSummary',
+          'feedback',
+          'mistakes',
+          'correctedAnswer',
+        ],
+      },
+    },
+  },
+  required: [
+    'studentDetectedName',
+    'subject',
+    'totalAwarded',
+    'totalPossible',
+    'gradeSummary',
+    'overallFeedback',
+    'items',
+  ],
+};
+
+const omrCheckSchema = {
+  type: Type.OBJECT,
+  properties: {
+    detectedAnswers: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          number: { type: Type.INTEGER },
+          markedLabel: {
+            type: Type.STRING,
+            description: 'ক, খ, গ, ঘ, BLANK, অথবা MULTIPLE',
+          },
+        },
+        required: ['number', 'markedLabel'],
+      },
+    },
+    summaryNote: { type: Type.STRING },
+  },
+  required: ['detectedAnswers', 'summaryNote'],
+};
+
+export async function regenerateSingleQuestion(rawBody: unknown) {
+  const body = (rawBody && typeof rawBody === 'object' ? rawBody : {}) as Record<string, any>;
+  const kind = String(body.kind || 'mcq') as 'cq' | 'short' | 'mcq' | 'english';
+  const classLevel = String(body.classLevel || '৯ম-১০ম শ্রেণি (এসএসসি)').trim();
+  const subject = String(body.subject || 'বিজ্ঞান').trim();
+  const chapter = String(body.chapter || '').trim();
+  const difficulty = String(body.difficulty || 'মধ্যমান').trim();
+  const enableDiagrams = Boolean(body.enableDiagrams);
+  const enableEquations = Boolean(body.enableEquations ?? true);
+  const boardStyleMode = Boolean(body.boardStyleMode);
+  const previousPrompt = String(body.previousPrompt || '').trim();
+  const customInstructions = String(body.customInstructions || '').trim();
+
+  if (!chapter) {
+    throw new ServiceError(400, 'অধ্যায়ের তথ্য পাওয়া যায়নি।');
+  }
+
+  const { isMath, isEnglish, paperPattern } = detectCategory(subject);
+  const ai = getAiClient();
+
+  const cqRule = isMath
+    ? 'গণিত সৃজনশীল: অবশ্যই ঠিক ৩টি উপ-প্রশ্ন (ক: ২ নম্বর, খ: ৪ নম্বর, গ: ৪ নম্বর) রাখবে — ঘ দেবে না।'
+    : 'সৃজনশীল প্রশ্ন: অবশ্যই ঠিক ৪টি উপ-প্রশ্ন (ক: ১, খ: ২, গ: ৩, ঘ: ৪) রাখবে।';
+
+  const systemInstruction = `তুমি বাংলাদেশের NCTB পাঠ্যক্রম বিশেষজ্ঞ। শুধুমাত্র ১টি নতুন, মৌলিক ও মানসম্মত প্রশ্ন ও তার সহজ সরল হ্যান্ড-নোট সমাধান তৈরি করো।
+- গণিত ও বিজ্ঞানের সমাধানে প্রতিটি ধাপ আলাদা নতুন লাইনে লিখবে এবং LaTeX ব্যাকস্ল্যাশ JSON-এ ডাবল (\\\\frac, \\\\rho) করবে।
+- ${enableDiagrams ? 'প্রয়োজন হলে পরিষ্কার <svg viewBox="0 0 420 230" xmlns="http://www.w3.org/2000/svg">...</svg> দেবে।' : 'svgDiagram খালি "" রাখো।'}
+- ${enableEquations ? 'সমীকরণ $...$ LaTeX ফরম্যাটে লিখবে।' : ''}
+- ${isEnglish ? 'প্রশ্ন ইংরেজিতে এবং হ্যান্ড নোট বাংলা+ইংরেজিতে লিখবে।' : 'সম্পূর্ণ শুদ্ধ বাংলায় লিখবে।'}`;
+
+  const reqCq = kind === 'cq' ? 1 : 0;
+  const reqShort = kind === 'short' ? 1 : 0;
+  const reqMcq = kind === 'mcq' ? 1 : 0;
+  const reqEng = kind === 'english' ? 1 : 0;
+
+  const userPrompt = `নিচের বিবরণ অনুযায়ী ঠিক ১টি সম্পূর্ণ নতুন প্রশ্ন তৈরি করো:
+- শ্রেণি: ${classLevel}
+- বিষয়: ${subject} (${paperPattern})
+- অধ্যায়: ${chapter}
+- প্রশ্নের ধরন: ${kind === 'cq' ? cqRule : kind === 'short' ? '১টি সংক্ষিপ্ত উত্তর প্রশ্ন' : kind === 'mcq' ? '১টি বহুনির্বাচনী (MCQ) প্রশ্ন' : '১টি সিলেবাসভিত্তিক বিশেষ আইটেম (Grammar/Writing/Reading/নির্মিতি)'}
+- কাঠিন্য স্তর: ${difficulty}
+- ঠিক যতগুলো দেবে: cqQuestions=${reqCq}, shortQuestions=${reqShort}, mcqQuestions=${reqMcq}, englishItems=${reqEng}
+${boardStyleMode ? '- এসএসসি বোর্ড ও টেস্ট পেপার মানের মৌলিক প্রশ্ন তৈরি করো।' : ''}
+${previousPrompt ? `- আগের প্রশ্নটি পরিবর্তন করে সম্পূর্ণ নতুন উদ্দীপক ও প্রশ্ন বানাও (আগেরটি ছিল: ${previousPrompt.slice(0, 220)})` : ''}
+${customInstructions ? `- নির্দেশনা: ${customInstructions}` : ''}`;
+
+  const response = await generateWithFallback(
+    ai,
+    userPrompt,
+    systemInstruction,
+    questionPaperResponseSchema,
+    true
+  );
+
+  const rawText = response.text;
+  if (!rawText) {
+    throw new ServiceError(500, 'নতুন প্রশ্ন তৈরি করা যায়নি। আবার চেষ্টা করুন।');
+  }
+
+  const parsed = parseJsonSafe(rawText);
+  const ts = Date.now();
+  const split = { easy: 1, medium: 1, hard: 1 };
+
+  if (kind === 'cq') {
+    const q = Array.isArray(parsed?.cqQuestions) ? parsed.cqQuestions[0] : null;
+    if (!q || !q.stem) throw new ServiceError(500, 'সৃজনশীল প্রশ্ন পুনরায় তৈরি করতে ব্যর্থ হয়েছে।');
+    const svgDiagram = enableDiagrams ? sanitizeSvg(q.svgDiagram) : undefined;
+    return {
+      kind: 'cq',
+      item: {
+        id: `cq-regen-${ts}-${Math.random().toString(36).slice(2, 6)}`,
+        number: 1,
+        difficulty: normalizeDifficulty(q.difficulty || difficulty, 0, split),
+        topicTag: String(q.topicTag || chapter),
+        stem: cleanHandNoteText(q.stem),
+        diagramCaption: svgDiagram ? String(q.diagramCaption || `চিত্র: ${chapter}`) : undefined,
+        svgDiagram,
+        subQuestions: (Array.isArray(q.subQuestions) ? q.subQuestions : [])
+          .slice(0, isMath ? 3 : 4)
+          .map((sq: any, sIdx: number) => {
+            const labels = isMath ? (['ক', 'খ', 'গ'] as const) : (['ক', 'খ', 'গ', 'ঘ'] as const);
+            const levels = isMath
+              ? (['জ্ঞানমূলক', 'প্রয়োগমূলক', 'উচ্চতর দক্ষতা'] as const)
+              : (['জ্ঞানমূলক', 'অনুধাবনমূলক', 'প্রয়োগমূলক', 'উচ্চতর দক্ষতা'] as const);
+            const defaultMarks = isMath ? [2, 4, 4] : [1, 2, 3, 4];
+            return {
+              label: labels[sIdx] || sq.label || 'ক',
+              cognitiveLevel: levels[sIdx] || sq.cognitiveLevel || 'জ্ঞানমূলক',
+              marks: isMath ? defaultMarks[sIdx] : Number(sq.marks || defaultMarks[sIdx] || 1),
+              question: cleanHandNoteText(sq.question),
+              handNote: formatHandNoteObject(sq.handNote),
+            };
+          }),
+      },
+    };
+  }
+
+  if (kind === 'short') {
+    const q = Array.isArray(parsed?.shortQuestions) ? parsed.shortQuestions[0] : null;
+    if (!q || !q.question) throw new ServiceError(500, 'সংক্ষিপ্ত প্রশ্ন তৈরি করতে ব্যর্থ হয়েছে।');
+    const svgDiagram = enableDiagrams ? sanitizeSvg(q.svgDiagram) : undefined;
+    return {
+      kind: 'short',
+      item: {
+        id: `short-regen-${ts}-${Math.random().toString(36).slice(2, 6)}`,
+        number: 1,
+        difficulty: normalizeDifficulty(q.difficulty || difficulty, 0, split),
+        topicTag: String(q.topicTag || chapter),
+        marks: Number(q.marks || 2),
+        question: cleanHandNoteText(q.question),
+        diagramCaption: svgDiagram ? String(q.diagramCaption || `চিত্র: ${chapter}`) : undefined,
+        svgDiagram,
+        handNote: formatHandNoteObject(q.handNote),
+      },
+    };
+  }
+
+  if (kind === 'mcq') {
+    const q = Array.isArray(parsed?.mcqQuestions) ? parsed.mcqQuestions[0] : null;
+    if (!q || !q.question) throw new ServiceError(500, 'MCQ তৈরি করতে ব্যর্থ হয়েছে।');
+    const svgDiagram = enableDiagrams ? sanitizeSvg(q.svgDiagram) : undefined;
+    return {
+      kind: 'mcq',
+      item: {
+        id: `mcq-regen-${ts}-${Math.random().toString(36).slice(2, 6)}`,
+        number: 1,
+        difficulty: normalizeDifficulty(q.difficulty || difficulty, 0, split),
+        topicTag: String(q.topicTag || chapter),
+        question: cleanHandNoteText(q.question),
+        diagramCaption: svgDiagram ? String(q.diagramCaption || `চিত্র: ${chapter}`) : undefined,
+        svgDiagram,
+        options: (Array.isArray(q.options) ? q.options : []).slice(0, 4).map((opt: any, oIdx: number) => {
+          const labels = ['ক', 'খ', 'গ', 'ঘ'] as const;
+          return {
+            label: labels[oIdx] || opt.label || 'ক',
+            text: cleanHandNoteText(opt.text),
+          };
+        }),
+        correctLabel: (['ক', 'খ', 'গ', 'ঘ'].includes(q.correctLabel) ? q.correctLabel : 'ক') as
+          | 'ক'
+          | 'খ'
+          | 'গ'
+          | 'ঘ',
+        handNote: formatHandNoteObject(q.handNote),
+      },
+    };
+  }
+
+  const item = Array.isArray(parsed?.englishItems) ? parsed.englishItems[0] : null;
+  if (!item || !item.promptText) throw new ServiceError(500, 'আইটেম তৈরি করতে ব্যর্থ হয়েছে।');
+  return {
+    kind: 'english',
+    item: {
+      id: `eng-regen-${ts}-${Math.random().toString(36).slice(2, 6)}`,
+      number: 1,
+      category: String(item.category || 'Practice'),
+      subType: String(item.subType || 'Board Style'),
+      difficulty: normalizeDifficulty(item.difficulty || difficulty, 0, split),
+      marks: Number(item.marks || 5),
+      instruction: cleanHandNoteText(item.instruction),
+      promptText: cleanHandNoteText(item.promptText),
+      options: Array.isArray(item.options) ? item.options.map(cleanHandNoteText) : undefined,
+      correctAnswer: cleanHandNoteText(item.correctAnswer),
+      handNote: formatHandNoteObject(item.handNote),
+    },
+  };
+}
+
+export async function gradeStudentScript(rawBody: unknown) {
+  const body = (rawBody && typeof rawBody === 'object' ? rawBody : {}) as Record<string, any>;
+  const rawFiles = Array.isArray(body.files) ? body.files : [];
+  if (rawFiles.length === 0) {
+    throw new ServiceError(400, 'অনুগ্রহ করে শিক্ষার্থীর উত্তরপত্রের ছবি বা PDF আপলোড করুন।');
+  }
+  if (rawFiles.length > 5) {
+    throw new ServiceError(400, 'একবারে সর্বোচ্চ ৫টি পাতা আপলোড করা যাবে।');
+  }
+
+  const allowedMimeTypes = new Set(['application/pdf', 'image/jpeg', 'image/png', 'image/webp']);
+  const fileParts: Array<Record<string, unknown>> = [];
+
+  for (const f of rawFiles) {
+    let mime = String(f?.mimeType || '').toLowerCase().trim();
+    if (mime === 'image/jpg') mime = 'image/jpeg';
+    if (!allowedMimeTypes.has(mime)) {
+      throw new ServiceError(400, 'শুধুমাত্র PDF, JPG বা PNG ফাইল আপলোড করুন।');
+    }
+    const base64 = String(f?.dataBase64 || '').replace(/^data:[^;]+;base64,/, '').trim();
+    if (!base64) throw new ServiceError(400, 'ফাইলটি খালি বা ত্রুটিপূর্ণ।');
+    fileParts.push({ inlineData: { mimeType: mime, data: base64 } });
+  }
+
+  const subject = String(body.subject || '').trim();
+  const classLevel = String(body.classLevel || '৯ম-১০ম শ্রেণি (এসএসসি)').trim();
+  const questionContext = String(body.questionContext || '').trim();
+  const totalMarksHint = Number(body.totalMarks || 0);
+
+  const ai = getAiClient();
+  const systemInstruction = `তুমি বাংলাদেশের জাতীয় শিক্ষাক্রম ও পাঠ্যপুস্তক বোর্ড (NCTB) ও এসএসসি বোর্ড পরীক্ষার একজন অভিজ্ঞ পরীক্ষক (Head Examiner)।
+
+তোমার দায়িত্ব:
+১. আপলোড করা শিক্ষার্থীর হাতে লেখা বা PDF উত্তরপত্রটি (খাতা) মনোযোগ দিয়ে পড়া।
+২. প্রতিটি প্রশ্নের উত্তর আলাদা আলাদা করে (questionLabel যেমন "১(ক)", "১(খ)" বা "প্রশ্ন ২") মূল্যায়ন করা, শিক্ষার্থী কী লিখেছে তার সংক্ষিপ্ত সারসংক্ষেপ দেওয়া এবং বোর্ডের রুব্রিক অনুযায়ী ন্যায্য নম্বর (awardedMarks / maxMarks) প্রদান করা।
+৩. শিক্ষার্থীর বানান, সূত্র প্রয়োগ, হিসাবের ভুল বা যুক্তির ঘাটতি থাকলে mistakes তালিকায় পরিষ্কারভাবে চিহ্নিত করা।
+৪. প্রতিটি প্রশ্নের জন্য একটি আদর্শ ও সহজ-সরল হ্যান্ড-নোট সঠিক সমাধান (correctedAnswer) তৈরি করা। গণিত/বিজ্ঞানের সমাধানে প্রতিটি ধাপ নতুন লাইনে লিখবে।`;
+
+  const userPrompt = `শিক্ষার্থীর এই উত্তরপত্র (খাতা) বোর্ড পরীক্ষার নিয়ম অনুযায়ী মূল্যায়ন করো:
+- শ্রেণি: ${classLevel}
+${subject ? `- বিষয়: ${subject}` : '- বিষয়: খাতা পড়ে শনাক্ত করো'}
+${totalMarksHint > 0 ? `- সম্ভাব্য পূর্ণমান: ${totalMarksHint}` : ''}
+${questionContext ? `- প্রশ্নপত্র / উত্তর নির্দেশনা: ${questionContext}` : ''}
+
+খাতায় শিক্ষার্থীর নাম থাকলে studentDetectedName-এ লিখবে (না থাকলে "শিক্ষার্থী")।`;
+
+  const response = await generateWithFallback(
+    ai,
+    { parts: [...fileParts, { text: userPrompt }] },
+    systemInstruction,
+    scriptGradingSchema,
+    false
+  );
+
+  const rawText = response.text;
+  if (!rawText) {
+    throw new ServiceError(500, 'খাতা মূল্যায়ন করা সম্ভব হয়নি। পরিষ্কার ছবি দিয়ে আবার চেষ্টা করুন।');
+  }
+
+  const parsed = parseJsonSafe(rawText);
+  const items = (Array.isArray(parsed.items) ? parsed.items : []).map((it: any) => ({
+    questionLabel: String(it.questionLabel || 'প্রশ্ন'),
+    maxMarks: Math.max(1, Number(it.maxMarks || 1)),
+    awardedMarks: Math.max(0, Number(it.awardedMarks || 0)),
+    studentSummary: cleanHandNoteText(it.studentSummary),
+    feedback: cleanHandNoteText(it.feedback),
+    mistakes: Array.isArray(it.mistakes) ? it.mistakes.map(cleanHandNoteText) : [],
+    correctedAnswer: formatHandNoteObject(it.correctedAnswer),
+  }));
+
+  const calcAwarded = items.reduce((s: number, i: any) => s + i.awardedMarks, 0);
+  const calcPossible = items.reduce((s: number, i: any) => s + i.maxMarks, 0);
+
+  return {
+    studentDetectedName: String(parsed.studentDetectedName || 'শিক্ষার্থী'),
+    subject: String(parsed.subject || subject || 'সাধারণ বিষয়'),
+    totalAwarded: Number(parsed.totalAwarded ?? calcAwarded),
+    totalPossible: Number(parsed.totalPossible ?? (calcPossible || totalMarksHint || 10)),
+    gradeSummary: cleanHandNoteText(parsed.gradeSummary || 'মূল্যায়ন সম্পন্ন'),
+    overallFeedback: cleanHandNoteText(parsed.overallFeedback),
+    items,
+  };
+}
+
+export async function checkOmrSheet(rawBody: unknown) {
+  const body = (rawBody && typeof rawBody === 'object' ? rawBody : {}) as Record<string, any>;
+  const file = body.file;
+  const answerKey: Array<{ number: number; correctLabel: string }> = Array.isArray(body.answerKey)
+    ? body.answerKey
+    : [];
+
+  if (!file || !file.dataBase64) {
+    throw new ServiceError(400, 'অনুগ্রহ করে পূরণকৃত OMR শিটের ছবি আপলোড করুন।');
+  }
+  if (answerKey.length === 0) {
+    throw new ServiceError(400, 'উত্তরপত্র যাচাইয়ের জন্য প্রশ্নের MCQ উত্তরমালা প্রয়োজন।');
+  }
+
+  let mime = String(file.mimeType || 'image/jpeg').toLowerCase().trim();
+  if (mime === 'image/jpg') mime = 'image/jpeg';
+  const base64 = String(file.dataBase64 || '').replace(/^data:[^;]+;base64,/, '').trim();
+
+  const ai = getAiClient();
+  const systemInstruction = `তুমি একটি নিখুঁত OMR উত্তরপত্র স্ক্যানার। ছবি থেকে ১ থেকে ${answerKey.length} নম্বর পর্যন্ত প্রতিটি প্রশ্নের কোন বৃত্তটি (ক, খ, গ, অথবা ঘ) ভরাট (darkened/filled) করা হয়েছে তা অত্যন্ত সতর্কতার সাথে শনাক্ত করো।
+- যদি কোনো বৃত্তই ভরাট না থাকে তবে "BLANK" লিখবে।
+- যদি একের বেশি বৃত্ত ভরাট থাকে তবে "MULTIPLE" লিখবে।
+- বাংলা অক্ষর (ক, খ, গ, ঘ) বা ইংরেজি (A=ক, B=খ, C=গ, D=ঘ) যাই থাকুক, ফলাফল ক/খ/গ/ঘ/BLANK/MULTIPLE ফরম্যাটে দেবে।`;
+
+  const userPrompt = `এই OMR শিটের ছবিটি পড়ে ১ থেকে ${answerKey.length} নম্বর পর্যন্ত ভরাট করা উত্তরগুলো শনাক্ত করো।`;
+
+  const response = await generateWithFallback(
+    ai,
+    { parts: [{ inlineData: { mimeType: mime, data: base64 } }, { text: userPrompt }] },
+    systemInstruction,
+    omrCheckSchema,
+    false
+  );
+
+  const rawText = response.text;
+  if (!rawText) {
+    throw new ServiceError(500, 'OMR শিট পড়া সম্ভব হয়নি। পর্যাপ্ত আলোতে তোলা পরিষ্কার ছবি দিন।');
+  }
+
+  const parsed = parseJsonSafe(rawText);
+  const detectedMap = new Map<number, string>();
+  for (const row of Array.isArray(parsed.detectedAnswers) ? parsed.detectedAnswers : []) {
+    const num = Number(row?.number);
+    const label = String(row?.markedLabel || 'BLANK').trim().toUpperCase();
+    const mapped =
+      label === 'A'
+        ? 'ক'
+        : label === 'B'
+          ? 'খ'
+          : label === 'C'
+            ? 'গ'
+            : label === 'D'
+              ? 'ঘ'
+              : ['ক', 'খ', 'গ', 'ঘ', 'BLANK', 'MULTIPLE'].includes(label)
+                ? label
+                : 'BLANK';
+    if (num >= 1) detectedMap.set(num, mapped);
+  }
+
+  let correctCount = 0;
+  let wrongCount = 0;
+  let blankCount = 0;
+
+  const results = answerKey.map((item) => {
+    const det = detectedMap.get(item.number) || 'BLANK';
+    let status: 'correct' | 'wrong' | 'blank' | 'multiple' = 'blank';
+    if (det === 'BLANK') {
+      blankCount++;
+      status = 'blank';
+    } else if (det === 'MULTIPLE') {
+      wrongCount++;
+      status = 'multiple';
+    } else if (det === item.correctLabel) {
+      correctCount++;
+      status = 'correct';
+    } else {
+      wrongCount++;
+      status = 'wrong';
+    }
+    return {
+      number: item.number,
+      detectedLabel: det === 'BLANK' ? 'খালি' : det === 'MULTIPLE' ? 'একাধিক' : det,
+      correctLabel: item.correctLabel,
+      status,
+    };
+  });
+
+  const totalMcq = answerKey.length;
+  return {
+    totalMcq,
+    correctCount,
+    wrongCount,
+    blankCount,
+    score: correctCount,
+    percentage: totalMcq > 0 ? Math.round((correctCount / totalMcq) * 100) : 0,
+    results,
+    summaryNote: String(parsed.summaryNote || 'OMR উত্তরপত্র যাচাই সম্পন্ন হয়েছে।'),
   };
 }
 
