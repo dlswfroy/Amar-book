@@ -449,6 +449,163 @@
         "clientSubmittedAt",
         "submittedAt"
       ]
+    },
+    "GradingQuestionSet": {
+      "title": "GradingQuestionSet",
+      "description": "Uploaded or entered exam question paper saved per class and subject for AI script grading.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "classLevel": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "subject": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "totalMarks": {
+          "type": "number"
+        },
+        "questionText": {
+          "type": "string",
+          "maxLength": 30000
+        },
+        "sourceType": {
+          "type": "string",
+          "enum": ["uploaded", "text"]
+        },
+        "fileCount": {
+          "type": "number"
+        },
+        "clientCreatedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "title",
+        "classLevel",
+        "subject",
+        "totalMarks",
+        "questionText",
+        "sourceType",
+        "fileCount",
+        "clientCreatedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "GradedScriptRecord": {
+      "title": "GradedScriptRecord",
+      "description": "AI-evaluated student answer script saved per class, subject, and student roll number.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "classLevel": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "subject": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "studentRoll": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "studentName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "questionId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "questionTitle": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "totalAwarded": {
+          "type": "number"
+        },
+        "totalPossible": {
+          "type": "number"
+        },
+        "gradeSummary": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "overallFeedback": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "items": {
+          "type": "array"
+        },
+        "clientCreatedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "classLevel",
+        "subject",
+        "studentRoll",
+        "studentName",
+        "questionId",
+        "questionTitle",
+        "totalAwarded",
+        "totalPossible",
+        "gradeSummary",
+        "overallFeedback",
+        "items",
+        "clientCreatedAt",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -463,6 +620,14 @@
     "/users/{userId}/questionBank/{itemId}": {
       "schema": { "$ref": "#/entities/QuestionBankItem" },
       "description": "Personal saved question bank belonging to the verified user."
+    },
+    "/users/{userId}/gradingQuestions/{questionId}": {
+      "schema": { "$ref": "#/entities/GradingQuestionSet" },
+      "description": "Uploaded or custom question papers saved by class and subject for AI script grading."
+    },
+    "/users/{userId}/gradedScripts/{scriptId}": {
+      "schema": { "$ref": "#/entities/GradedScriptRecord" },
+      "description": "AI-graded student scripts archived by class, subject, and student roll number."
     },
     "/quizzes/{quizId}": {
       "schema": { "$ref": "#/entities/PublishedQuiz" },

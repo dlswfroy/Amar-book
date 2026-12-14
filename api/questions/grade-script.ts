@@ -228,6 +228,7 @@ export default async function handler(req: any, res: any) {
     const subject = String(body.subject || '').trim();
     const classLevel = String(body.classLevel || '৯ম-১০ম শ্রেণি (এসএসসি)').trim();
     const questionContext = String(body.questionContext || '').trim();
+    const selectedQuestionTitle = String(body.selectedQuestionTitle || '').trim();
     const totalMarksHint = Number(body.totalMarks || 0);
 
     const ai = new GoogleGenAI({
@@ -235,12 +236,17 @@ export default async function handler(req: any, res: any) {
       httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
     });
 
-    const systemInstruction = `তুমি বাংলাদেশের NCTB ও এসএসসি বোর্ড পরীক্ষার একজন অভিজ্ঞ পরীক্ষক। শিক্ষার্থীর উত্তরপত্র পড়ে প্রতিটি উত্তরের ন্যায্য নম্বর, ভুল চিহ্নিতকরণ এবং সংশোধিত হ্যান্ড-নোট সমাধান তৈরি করো।`;
+    const systemInstruction = `তুমি বাংলাদেশের NCTB ও এসএসসি বোর্ড পরীক্ষার একজন অভিজ্ঞ পরীক্ষক। শিক্ষার্থীর উত্তরপত্র পড়ে প্রতিটি উত্তরের ন্যায্য নম্বর, ভুল চিহ্নিতকরণ এবং সংশোধিত হ্যান্ড-নোট সমাধান তৈরি করো। ${
+      questionContext
+        ? 'অবশ্যই নিচে প্রদত্ত নির্বাচিত প্রশ্নপত্রের প্রশ্ন নম্বর, উপ-প্রশ্ন (ক, খ, গ, ঘ) এবং বরাদ্দকৃত নম্বরের (maxMarks) সাথে শিক্ষার্থীর উত্তর মিলিয়ে মূল্যায়ন করবে।'
+        : ''
+    }`;
     const userPrompt = `এই উত্তরপত্র (খাতা) মূল্যায়ন করো:
 - শ্রেণি: ${classLevel}
 ${subject ? `- বিষয়: ${subject}` : '- বিষয়: খাতা পড়ে শনাক্ত করো'}
-${totalMarksHint > 0 ? `- সম্ভাব্য পূর্ণমান: ${totalMarksHint}` : ''}
-${questionContext ? `- প্রশ্নপত্র / উত্তর নির্দেশনা: ${questionContext}` : ''}`;
+${totalMarksHint > 0 ? `- পূর্ণমান: ${totalMarksHint}` : ''}
+${selectedQuestionTitle ? `- নির্বাচিত প্রশ্নপত্র: ${selectedQuestionTitle}` : ''}
+${questionContext ? `\n=== নির্বাচিত প্রশ্নপত্র ও উত্তর নির্দেশনা (এই প্রশ্ন অনুযায়ী খাতা মূল্যায়ন করো) ===\n${questionContext}\n=== প্রশ্নপত্রের শেষ ===` : ''}`;
 
     const response = await generateWithFallback(
       ai,

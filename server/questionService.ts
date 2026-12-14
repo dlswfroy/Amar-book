@@ -1328,6 +1328,25 @@ const omrCheckSchema = {
   required: ['detectedAnswers', 'summaryNote'],
 };
 
+const questionExtractSchema = {
+  type: Type.OBJECT,
+  properties: {
+    title: {
+      type: Type.STRING,
+      description: 'প্রশ্নপত্রের সংক্ষিপ্ত শিরোনাম (যেমন: অর্ধবার্ষিক পরীক্ষা - অধ্যায় ৩)',
+    },
+    totalMarks: {
+      type: Type.INTEGER,
+      description: 'প্রশ্নপত্রে উল্লিখিত পূর্ণমান বা প্রশ্নের মোট নম্বর',
+    },
+    questionText: {
+      type: Type.STRING,
+      description: 'সব প্রশ্ন, উপ-প্রশ্ন (ক, খ, গ, ঘ), নম্বর বণ্টন ও প্রযোজ্য ক্ষেত্রে MCQ বিকল্পের পূর্ণাঙ্গ টেক্সট',
+    },
+  },
+  required: ['title', 'totalMarks', 'questionText'],
+};
+
 export async function regenerateSingleQuestion(rawBody: unknown) {
   const body = (rawBody && typeof rawBody === 'object' ? rawBody : {}) as Record<string, any>;
   const kind = String(body.kind || 'mcq') as 'cq' | 'short' | 'mcq' | 'english';
@@ -1523,6 +1542,7 @@ export async function gradeStudentScript(rawBody: unknown) {
   const subject = String(body.subject || '').trim();
   const classLevel = String(body.classLevel || '৯ম-১০ম শ্রেণি (এসএসসি)').trim();
   const questionContext = String(body.questionContext || '').trim();
+  const selectedQuestionTitle = String(body.selectedQuestionTitle || '').trim();
   const totalMarksHint = Number(body.totalMarks || 0);
 
   const ai = getAiClient();
@@ -1530,15 +1550,16 @@ export async function gradeStudentScript(rawBody: unknown) {
 
 তোমার দায়িত্ব:
 ১. আপলোড করা শিক্ষার্থীর হাতে লেখা বা PDF উত্তরপত্রটি (খাতা) মনোযোগ দিয়ে পড়া।
-২. প্রতিটি প্রশ্নের উত্তর আলাদা আলাদা করে (questionLabel যেমন "১(ক)", "১(খ)" বা "প্রশ্ন ২") মূল্যায়ন করা, শিক্ষার্থী কী লিখেছে তার সংক্ষিপ্ত সারসংক্ষেপ দেওয়া এবং বোর্ডের রুব্রিক অনুযায়ী ন্যায্য নম্বর (awardedMarks / maxMarks) প্রদান করা।
+২. ${questionContext ? 'নিচে নির্বাচিত একটি নির্দিষ্ট প্রশ্নপত্র দেওয়া আছে। অবশ্যই সেই প্রশ্নপত্রের প্রতিটি প্রশ্ন নম্বর, উপ-প্রশ্ন (ক, খ, গ, ঘ) ও বরাদ্দকৃত নম্বরের (maxMarks) সাথে শিক্ষার্থীর খাতার উত্তর মিলিয়ে মূল্যায়ন করবে।' : 'প্রতিটি প্রশ্নের উত্তর আলাদা আলাদা করে (questionLabel যেমন "১(ক)", "১(খ)" বা "প্রশ্ন ২") মূল্যায়ন করা, শিক্ষার্থী কী লিখেছে তার সংক্ষিপ্ত সারসংক্ষেপ দেওয়া এবং বোর্ডের রুব্রিক অনুযায়ী ন্যায্য নম্বর (awardedMarks / maxMarks) প্রদান করা।'}
 ৩. শিক্ষার্থীর বানান, সূত্র প্রয়োগ, হিসাবের ভুল বা যুক্তির ঘাটতি থাকলে mistakes তালিকায় পরিষ্কারভাবে চিহ্নিত করা।
 ৪. প্রতিটি প্রশ্নের জন্য একটি আদর্শ ও সহজ-সরল হ্যান্ড-নোট সঠিক সমাধান (correctedAnswer) তৈরি করা। গণিত/বিজ্ঞানের সমাধানে প্রতিটি ধাপ নতুন লাইনে লিখবে।`;
 
   const userPrompt = `শিক্ষার্থীর এই উত্তরপত্র (খাতা) বোর্ড পরীক্ষার নিয়ম অনুযায়ী মূল্যায়ন করো:
 - শ্রেণি: ${classLevel}
 ${subject ? `- বিষয়: ${subject}` : '- বিষয়: খাতা পড়ে শনাক্ত করো'}
-${totalMarksHint > 0 ? `- সম্ভাব্য পূর্ণমান: ${totalMarksHint}` : ''}
-${questionContext ? `- প্রশ্নপত্র / উত্তর নির্দেশনা: ${questionContext}` : ''}
+${totalMarksHint > 0 ? `- পূর্ণমান: ${totalMarksHint}` : ''}
+${selectedQuestionTitle ? `- নির্বাচিত প্রশ্নপত্রের শিরোনাম: ${selectedQuestionTitle}` : ''}
+${questionContext ? `\n=== নির্বাচিত প্রশ্নপত্র ও উত্তর নির্দেশনা (এই প্রশ্ন অনুযায়ী খাতা মূল্যায়ন করো) ===\n${questionContext}\n=== প্রশ্নপত্রের শেষ ===` : ''}
 
 খাতায় শিক্ষার্থীর নাম থাকলে studentDetectedName-এ লিখবে (না থাকলে "শিক্ষার্থী")।`;
 
@@ -1577,6 +1598,65 @@ ${questionContext ? `- প্রশ্নপত্র / উত্তর নি�
     gradeSummary: cleanHandNoteText(parsed.gradeSummary || 'মূল্যায়ন সম্পন্ন'),
     overallFeedback: cleanHandNoteText(parsed.overallFeedback),
     items,
+  };
+}
+
+export async function extractQuestionPaper(rawBody: unknown) {
+  const body = (rawBody && typeof rawBody === 'object' ? rawBody : {}) as Record<string, any>;
+  const rawFiles = Array.isArray(body.files) ? body.files : [];
+  if (rawFiles.length === 0) {
+    throw new ServiceError(400, 'অনুগ্রহ করে প্রশ্নপত্রের ছবি বা PDF আপলোড করুন।');
+  }
+  if (rawFiles.length > 5) {
+    throw new ServiceError(400, 'একবারে সর্বোচ্চ ৫টি পাতা আপলোড করা যাবে।');
+  }
+
+  const allowedMimeTypes = new Set(['application/pdf', 'image/jpeg', 'image/png', 'image/webp']);
+  const fileParts: Array<Record<string, unknown>> = [];
+
+  for (const f of rawFiles) {
+    let mime = String(f?.mimeType || '').toLowerCase().trim();
+    if (mime === 'image/jpg') mime = 'image/jpeg';
+    if (!allowedMimeTypes.has(mime)) {
+      throw new ServiceError(400, 'শুধুমাত্র PDF, JPG বা PNG ফাইল আপলোড করুন।');
+    }
+    const base64 = String(f?.dataBase64 || '').replace(/^data:[^;]+;base64,/, '').trim();
+    if (!base64) throw new ServiceError(400, 'ফাইলটি খালি বা ত্রুটিপূর্ণ।');
+    fileParts.push({ inlineData: { mimeType: mime, data: base64 } });
+  }
+
+  const classLevel = String(body.classLevel || '').trim();
+  const subject = String(body.subject || '').trim();
+
+  const ai = getAiClient();
+  const systemInstruction = `তুমি বাংলাদেশের NCTB ও এসএসসি বোর্ড পরীক্ষার প্রশ্নপত্র পাঠক ও সংকলক।
+আপলোডকৃত প্রশ্নপত্রের ছবি/PDF থেকে প্রতিটি প্রশ্ন, উদ্দীপক, উপ-প্রশ্ন (ক, খ, গ, ঘ), MCQ বিকল্প এবং প্রতিটি প্রশ্নের নির্ধারিত নম্বর হুবহু স্পষ্টভাবে টেক্সট আকারে বের করবে, যাতে পরবর্তীতে এই প্রশ্ন অনুযায়ী শিক্ষার্থীর খাতা মূল্যায়ন করা যায়।`;
+
+  const userPrompt = `এই প্রশ্নপত্রটি পড়ে সব প্রশ্ন ও নম্বর বণ্টন বের করো:
+${classLevel ? `- শ্রেণি: ${classLevel}` : ''}
+${subject ? `- বিষয়: ${subject}` : ''}
+- title ফিল্ডে প্রশ্নপত্রের সংক্ষিপ্ত নাম লিখবে।
+- totalMarks ফিল্ডে প্রশ্নপত্রের মোট পূর্ণমান (পূর্ণসংখ্যা) লিখবে।
+- questionText ফিল্ডে ক্রমিক নম্বরসহ পুরো প্রশ্নপত্রটি স্পষ্ট ও গুছিয়ে লিখবে (প্রয়োজনে গণিত/বিজ্ঞানের সমীকরণ ও নম্বর উল্লেখ করবে)।`;
+
+  const response = await generateWithFallback(
+    ai,
+    { parts: [...fileParts, { text: userPrompt }] },
+    systemInstruction,
+    questionExtractSchema,
+    false
+  );
+
+  const rawText = response.text;
+  if (!rawText) {
+    throw new ServiceError(500, 'প্রশ্নপত্র পড়া সম্ভব হয়নি। অনুগ্রহ করে পরিষ্কার ছবি বা PDF দিন।');
+  }
+
+  const parsed = parseJsonSafe(rawText);
+  return {
+    title: String(parsed.title || `${subject || 'বিষয়'} - আপলোডকৃত প্রশ্নপত্র`).trim().slice(0, 200),
+    totalMarks: Math.max(1, Math.min(500, Number(parsed.totalMarks || 20))),
+    questionText: cleanHandNoteText(parsed.questionText).slice(0, 29000),
   };
 }
 

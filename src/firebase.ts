@@ -31,6 +31,8 @@ import {
 import firebaseConfig from '../firebase-applet-config.json';
 import type {
   GeneratedQuestionPaper,
+  GradedScriptRecord,
+  GradingQuestionSet,
   PublishedQuiz,
   QuestionBankItem,
   QuizSubmission,
@@ -1115,5 +1117,237 @@ export async function fetchQuizSubmissions(quizId: string): Promise<QuizSubmissi
     return list;
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function fetchGradingQuestions(uid: string): Promise<GradingQuestionSet[]> {
+  const path = `users/${uid}/gradingQuestions`;
+  try {
+    const q = query(
+      collection(db, 'users', uid, 'gradingQuestions'),
+      where('ownerId', '==', uid),
+      limit(100)
+    );
+    const snap = await getDocs(q);
+    const list: GradingQuestionSet[] = snap.docs.map((d) => {
+      const data = d.data();
+      return {
+        id: String(data.id || d.id),
+        title: String(data.title || 'প্রশ্নপত্র'),
+        classLevel: String(data.classLevel || ''),
+        subject: String(data.subject || ''),
+        totalMarks: Number(data.totalMarks || 20),
+        questionText: String(data.questionText || ''),
+        sourceType: data.sourceType === 'uploaded' ? 'uploaded' : 'text',
+        fileCount: Number(data.fileCount || 0),
+        createdAt: String(data.clientCreatedAt || new Date().toISOString()),
+      };
+    });
+    list.sort((a, b) => (b.createdAt > a.createdAt ? 1 : -1));
+    return list;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function saveGradingQuestion(
+  user: User,
+  item: GradingQuestionSet
+): Promise<GradingQuestionSet> {
+  const uid = user.uid;
+  const safeId = sanitizeDocId(item.id);
+  const path = `users/${uid}/gradingQuestions/${safeId}`;
+  await ensureUserProfile(user);
+
+  const normalized: GradingQuestionSet = {
+    ...item,
+    id: safeId,
+    title: clampStr(item.title.trim() || `${item.subject} প্রশ্নপত্র`, 200),
+    classLevel: clampStr(item.classLevel.trim() || '৯ম-১০ম শ্রেণি (এসএসসি)', 120),
+    subject: clampStr(item.subject.trim() || 'সাধারণ বিষয়', 120),
+    totalMarks: Math.max(1, Math.min(500, Math.round(Number(item.totalMarks || 20)))),
+    questionText: clampStr(item.questionText.trim() || 'প্রশ্নপত্র', 30000),
+    sourceType: item.sourceType === 'uploaded' ? 'uploaded' : 'text',
+    fileCount: Math.max(0, Math.min(10, Math.round(Number(item.fileCount || 0)))),
+    createdAt: clampStr(item.createdAt || new Date().toISOString(), 64),
+  };
+
+  try {
+    await setDoc(doc(db, 'users', uid, 'gradingQuestions', safeId), {
+      id: safeId,
+      ownerId: uid,
+      title: normalized.title,
+      classLevel: normalized.classLevel,
+      subject: normalized.subject,
+      totalMarks: normalized.totalMarks,
+      questionText: normalized.questionText,
+      sourceType: normalized.sourceType,
+      fileCount: normalized.fileCount,
+      clientCreatedAt: normalized.createdAt,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return normalized;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateGradingQuestion(
+  user: User,
+  item: GradingQuestionSet
+): Promise<GradingQuestionSet> {
+  const uid = user.uid;
+  const safeId = sanitizeDocId(item.id);
+  const path = `users/${uid}/gradingQuestions/${safeId}`;
+
+  const normalized: GradingQuestionSet = {
+    ...item,
+    id: safeId,
+    title: clampStr(item.title.trim() || `${item.subject} প্রশ্নপত্র`, 200),
+    classLevel: clampStr(item.classLevel.trim() || '৯ম-১০ম শ্রেণি (এসএসসি)', 120),
+    subject: clampStr(item.subject.trim() || 'সাধারণ বিষয়', 120),
+    totalMarks: Math.max(1, Math.min(500, Math.round(Number(item.totalMarks || 20)))),
+    questionText: clampStr(item.questionText.trim() || 'প্রশ্নপত্র', 30000),
+  };
+
+  try {
+    await updateDoc(doc(db, 'users', uid, 'gradingQuestions', safeId), {
+      title: normalized.title,
+      classLevel: normalized.classLevel,
+      subject: normalized.subject,
+      totalMarks: normalized.totalMarks,
+      questionText: normalized.questionText,
+      updatedAt: serverTimestamp(),
+    });
+    return normalized;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteGradingQuestion(uid: string, questionId: string): Promise<void> {
+  const safeId = sanitizeDocId(questionId);
+  const path = `users/${uid}/gradingQuestions/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'gradingQuestions', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function fetchGradedScripts(uid: string): Promise<GradedScriptRecord[]> {
+  const path = `users/${uid}/gradedScripts`;
+  try {
+    const q = query(
+      collection(db, 'users', uid, 'gradedScripts'),
+      where('ownerId', '==', uid),
+      limit(150)
+    );
+    const snap = await getDocs(q);
+    const list: GradedScriptRecord[] = snap.docs.map((d) => {
+      const data = d.data();
+      return {
+        id: String(data.id || d.id),
+        classLevel: String(data.classLevel || ''),
+        subject: String(data.subject || ''),
+        studentRoll: String(data.studentRoll || ''),
+        studentName: String(data.studentName || 'শিক্ষার্থী'),
+        questionId: String(data.questionId || ''),
+        questionTitle: String(data.questionTitle || ''),
+        totalAwarded: Number(data.totalAwarded || 0),
+        totalPossible: Number(data.totalPossible || 1),
+        gradeSummary: String(data.gradeSummary || ''),
+        overallFeedback: String(data.overallFeedback || ''),
+        items: Array.isArray(data.items) ? data.items : [],
+        createdAt: String(data.clientCreatedAt || new Date().toISOString()),
+      };
+    });
+    list.sort((a, b) => (b.createdAt > a.createdAt ? 1 : -1));
+    return list;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function saveGradedScript(
+  user: User,
+  record: GradedScriptRecord
+): Promise<GradedScriptRecord> {
+  const uid = user.uid;
+  const safeId = sanitizeDocId(record.id);
+  const path = `users/${uid}/gradedScripts/${safeId}`;
+  await ensureUserProfile(user);
+
+  const normalized: GradedScriptRecord = {
+    ...record,
+    id: safeId,
+    classLevel: clampStr(record.classLevel.trim() || '৯ম-১০ম শ্রেণি (এসএসসি)', 120),
+    subject: clampStr(record.subject.trim() || 'সাধারণ বিষয়', 120),
+    studentRoll: clampStr(record.studentRoll.trim() || 'রোল উল্লেখ নেই', 60),
+    studentName: clampStr(record.studentName.trim() || 'শিক্ষার্থী', 120),
+    questionId: clampStr(record.questionId || '', 128),
+    questionTitle: clampStr(record.questionTitle || '', 200),
+    totalAwarded: Math.max(0, Math.min(500, Number(record.totalAwarded || 0))),
+    totalPossible: Math.max(1, Math.min(500, Number(record.totalPossible || 1))),
+    gradeSummary: clampStr(record.gradeSummary || '', 300),
+    overallFeedback: clampStr(record.overallFeedback || '', 4000),
+    items: stripUndefined((record.items || []).slice(0, 100)),
+    createdAt: clampStr(record.createdAt || new Date().toISOString(), 64),
+  };
+
+  try {
+    await setDoc(doc(db, 'users', uid, 'gradedScripts', safeId), {
+      id: safeId,
+      ownerId: uid,
+      classLevel: normalized.classLevel,
+      subject: normalized.subject,
+      studentRoll: normalized.studentRoll,
+      studentName: normalized.studentName,
+      questionId: normalized.questionId,
+      questionTitle: normalized.questionTitle,
+      totalAwarded: normalized.totalAwarded,
+      totalPossible: normalized.totalPossible,
+      gradeSummary: normalized.gradeSummary,
+      overallFeedback: normalized.overallFeedback,
+      items: normalized.items,
+      clientCreatedAt: normalized.createdAt,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return normalized;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateGradedScriptMeta(
+  user: User,
+  scriptId: string,
+  meta: { classLevel: string; subject: string; studentRoll: string; studentName: string }
+): Promise<void> {
+  const uid = user.uid;
+  const safeId = sanitizeDocId(scriptId);
+  const path = `users/${uid}/gradedScripts/${safeId}`;
+  try {
+    await updateDoc(doc(db, 'users', uid, 'gradedScripts', safeId), {
+      classLevel: clampStr(meta.classLevel.trim() || '৯ম-১০ম শ্রেণি (এসএসসি)', 120),
+      subject: clampStr(meta.subject.trim() || 'সাধারণ বিষয়', 120),
+      studentRoll: clampStr(meta.studentRoll.trim() || 'রোল উল্লেখ নেই', 60),
+      studentName: clampStr(meta.studentName.trim() || 'শিক্ষার্থী', 120),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteGradedScript(uid: string, scriptId: string): Promise<void> {
+  const safeId = sanitizeDocId(scriptId);
+  const path = `users/${uid}/gradedScripts/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'gradedScripts', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }

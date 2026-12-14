@@ -1117,9 +1117,11 @@ export default function App() {
               ) : canUseUpload && uploadSubMode === 'grade' ? (
                 <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-2 shadow-xs">
                   <h3 className="text-sm font-bold text-slate-900">AI খাতা মূল্যায়ন নির্দেশিকা</h3>
-                  <p className="text-xs text-slate-600 leading-relaxed">
-                    ডান পাশের ফর্মে শিক্ষার্থীর হাতে লেখা খাতার ছবি বা PDF আপলোড করুন। AI প্রতিটি প্রশ্নের নম্বর বণ্টন অনুযায়ী মূল্যায়ন করবে, ভুল চিহ্নিত করবে এবং আদর্শ হ্যান্ড নোট সমাধান দেবে।
-                  </p>
+                  <ul className="text-xs text-slate-600 leading-relaxed space-y-1.5 list-disc list-inside">
+                    <li><strong>প্রশ্ন আপলোড ও সেভ:</strong> ডান পাশের "প্রশ্ন আপলোড ও সেভ" ট্যাবে গিয়ে শ্রেণি ও বিষয় অনুযায়ী একাধিক প্রশ্নপত্র সংরক্ষণ করুন।</li>
+                    <li><strong>প্রশ্ন সিলেক্ট করে মূল্যায়ন:</strong> খাতা স্ক্যানের সময় শ্রেণি, বিষয়, রোল ও সংরক্ষিত প্রশ্ন নির্বাচন করলে AI হুবহু ওই প্রশ্ন অনুযায়ী খাতা দেখবে।</li>
+                    <li><strong>রোল অনুযায়ী সংরক্ষণ:</strong> প্রতিটি মূল্যায়নকৃত খাতা শ্রেণি, বিষয় ও রোল নম্বর অনুযায়ী স্বয়ংক্রিয়ভাবে সেভ থাকে।</li>
+                  </ul>
                 </div>
               ) : null}
             </aside>
@@ -1127,7 +1129,10 @@ export default function App() {
             {/* Right Interactive Document Stage */}
             <section className="lg:col-span-8 xl:col-span-8 min-w-0">
               {effectiveDeckMode === 'upload' && uploadSubMode === 'grade' && canUseUpload ? (
-                <ScriptGraderView accessRestriction={uploadRestriction} />
+                <ScriptGraderView
+                  accessRestriction={uploadRestriction}
+                  savedPapers={savedPapers}
+                />
               ) : isLoading && !activePaper ? (
                 <div className="rounded-xl border border-slate-200 bg-white p-12 text-center shadow-xs space-y-3">
                   <Loader2 className="w-8 h-8 animate-spin text-emerald-600 mx-auto" aria-hidden="true" />

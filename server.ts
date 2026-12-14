@@ -5,6 +5,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import {
   checkOmrSheet,
+  extractQuestionPaper,
   generateQuestionPaper,
   gradeStudentScript,
   mapServiceError,
@@ -76,6 +77,20 @@ async function startServer() {
       const mapped = mapServiceError(
         error,
         'উত্তরপত্র মূল্যায়ন করতে সমস্যা হয়েছে। পরিষ্কার ছবি দিয়ে আবার চেষ্টা করুন।'
+      );
+      res.status(mapped.status).json({ error: mapped.error });
+    }
+  });
+
+  app.post('/api/questions/extract-question', async (req, res) => {
+    try {
+      const result = await extractQuestionPaper(req.body);
+      res.json(result);
+    } catch (error: unknown) {
+      console.error('Extract question error:', error);
+      const mapped = mapServiceError(
+        error,
+        'প্রশ্নপত্র পড়তে সমস্যা হয়েছে। পরিষ্কার ছবি বা PDF দিয়ে আবার চেষ্টা করুন।'
       );
       res.status(mapped.status).json({ error: mapped.error });
     }

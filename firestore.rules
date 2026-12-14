@@ -159,6 +159,59 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidGradingQuestionSet(data, userId, questionId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'title', 'classLevel', 'subject', 'totalMarks',
+          'questionText', 'sourceType', 'fileCount', 'clientCreatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'title', 'classLevel', 'subject', 'totalMarks',
+          'questionText', 'sourceType', 'fileCount', 'clientCreatedAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == questionId
+        && isValidId(data.ownerId) && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.classLevel is string && data.classLevel.size() >= 1 && data.classLevel.size() <= 120
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 120
+        && (data.totalMarks is int || data.totalMarks is float) && data.totalMarks >= 1 && data.totalMarks <= 500
+        && data.questionText is string && data.questionText.size() >= 1 && data.questionText.size() <= 30000
+        && data.sourceType in ['uploaded', 'text']
+        && (data.fileCount is int || data.fileCount is float) && data.fileCount >= 0 && data.fileCount <= 10
+        && data.clientCreatedAt is string && data.clientCreatedAt.size() >= 1 && data.clientCreatedAt.size() <= 64
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGradedScriptRecord(data, userId, scriptId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'classLevel', 'subject', 'studentRoll', 'studentName',
+          'questionId', 'questionTitle', 'totalAwarded', 'totalPossible',
+          'gradeSummary', 'overallFeedback', 'items', 'clientCreatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'classLevel', 'subject', 'studentRoll', 'studentName',
+          'questionId', 'questionTitle', 'totalAwarded', 'totalPossible',
+          'gradeSummary', 'overallFeedback', 'items', 'clientCreatedAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == scriptId
+        && isValidId(data.ownerId) && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.classLevel is string && data.classLevel.size() >= 1 && data.classLevel.size() <= 120
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 120
+        && data.studentRoll is string && data.studentRoll.size() >= 1 && data.studentRoll.size() <= 60
+        && data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 120
+        && data.questionId is string && data.questionId.size() <= 128
+        && data.questionTitle is string && data.questionTitle.size() <= 200
+        && (data.totalAwarded is int || data.totalAwarded is float) && data.totalAwarded >= 0 && data.totalAwarded <= 500
+        && (data.totalPossible is int || data.totalPossible is float) && data.totalPossible >= 1 && data.totalPossible <= 500
+        && data.gradeSummary is string && data.gradeSummary.size() <= 300
+        && data.overallFeedback is string && data.overallFeedback.size() <= 4000
+        && data.items is list && data.items.size() <= 100
+        && (data.items.size() == 0 || data.items[0] is map)
+        && data.clientCreatedAt is string && data.clientCreatedAt.size() >= 1 && data.clientCreatedAt.size() <= 64
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidQuiz(data, quizId) {
       return data.keys().hasAll([
           'id', 'ownerId', 'paperId', 'title', 'institutionName',
@@ -365,6 +418,56 @@ service cloud.firestore {
           && get(/databases/$(database)/documents/users/$(userId)).data.isBlocked == false;
         allow update: if false;
         allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(itemId);
+      }
+
+      match /gradingQuestions/{questionId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(questionId);
+        allow list: if isVerifiedOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(questionId)
+          && isValidGradingQuestionSet(incoming(), userId, questionId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && get(/databases/$(database)/documents/users/$(userId)).data.isBlocked == false;
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(questionId)
+          && isValidGradingQuestionSet(incoming(), userId, questionId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().id == existing().id
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'classLevel', 'subject', 'totalMarks', 'questionText', 'updatedAt'
+          ]);
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(questionId);
+      }
+
+      match /gradedScripts/{scriptId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(scriptId);
+        allow list: if isVerifiedOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(scriptId)
+          && isValidGradedScriptRecord(incoming(), userId, scriptId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && get(/databases/$(database)/documents/users/$(userId)).data.isBlocked == false;
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(scriptId)
+          && isValidGradedScriptRecord(incoming(), userId, scriptId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().id == existing().id
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'classLevel', 'subject', 'studentRoll', 'studentName', 'updatedAt'
+          ]);
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(scriptId);
       }
     }
 

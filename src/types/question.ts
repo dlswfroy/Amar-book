@@ -268,3 +268,31 @@ export interface OmrCheckResult {
   results: OmrQuestionResult[];
   summaryNote: string;
 }
+
+export interface GradingQuestionSet {
+  id: string;
+  title: string;
+  classLevel: string;
+  subject: string;
+  totalMarks: number;
+  questionText: string;
+  sourceType: 'uploaded' | 'text';
+  fileCount: number;
+  createdAt: string;
+}
+
+export interface GradedScriptRecord {
+  id: string;
+  classLevel: string;
+  subject: string;
+  studentRoll: string;
+  studentName: string;
+  questionId: string;
+  questionTitle: string;
+  totalAwarded: number;
+  totalPossible: number;
+  gradeSummary: string;
+  overallFeedback: string;
+  items: ScriptGradingItem[];
+  createdAt: string;
+}
