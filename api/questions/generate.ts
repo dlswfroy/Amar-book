@@ -19,6 +19,7 @@ function getAiClient(): GoogleGenAI {
   return new GoogleGenAI({
     apiKey,
     httpOptions: {
+      timeout: 24000,
       headers: {
         'User-Agent': 'aistudio-build',
       },
@@ -396,18 +397,17 @@ async function generateWithFallback(
   systemInstruction: string,
   fastMode = true
 ) {
-  // Prioritize gemini-3.5-flash-lite (zero thinking overhead) for ultra-fast parallel generation
   const attempts: Array<{ model: string; thinkingLevel?: ThinkingLevel; delayMs: number }> = fastMode
     ? [
         { model: 'gemini-3.5-flash-lite', delayMs: 0 },
-        { model: 'gemini-3.5-flash-lite', delayMs: 450 },
-        { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, delayMs: 700 },
-        { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, delayMs: 1400 },
+        { model: 'gemini-3.5-flash-lite', delayMs: 350 },
+        { model: 'gemini-3.5-flash-lite', delayMs: 800 },
+        { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, delayMs: 500 },
       ]
     : [
-        { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, delayMs: 0 },
-        { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, delayMs: 800 },
-        { model: 'gemini-3.5-flash-lite', delayMs: 800 },
+        { model: 'gemini-3.5-flash-lite', delayMs: 0 },
+        { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, delayMs: 350 },
+        { model: 'gemini-3.5-flash-lite', delayMs: 700 },
       ];
 
   let lastErr: unknown;
@@ -580,7 +580,7 @@ export default async function handler(req: any, res: any) {
       throw new ServiceError(400, 'অনুগ্রহ করে অধ্যায়ের নাম লিখুন বা নির্বাচন করুন।');
     }
 
-    const compactMode = Boolean(body.compactMode) || totalQuestions > 15;
+    const compactMode = body.compactMode !== false;
     const externalBatchIndex = Number(body.batchIndex || 0);
     const externalTotalBatches = Number(body.totalBatches || 0);
 
@@ -591,21 +591,27 @@ export default async function handler(req: any, res: any) {
 
     const ai = getAiClient();
 
-    // Build parallel sub-chunks (max 2 CQs per call so all 4 sub-questions ক, খ, গ, ঘ and exact CQ counts are never truncated)
+    // Keep tiny requests in 1 call; parallelize everything else into tiny 1–2s chunks
     const chunks: ChunkSpec[] = [];
-    if (cqCount <= 2 && shortCount <= 10 && mcqCount <= 15 && effectiveEnglishItems <= 15 && totalQuestions <= 15) {
+    if (
+      totalQuestions <= 5 &&
+      cqCount <= 1 &&
+      shortCount <= 5 &&
+      mcqCount <= 5 &&
+      effectiveEnglishItems <= 5
+    ) {
       chunks.push({ cqCount, shortCount, mcqCount, englishItemCount: effectiveEnglishItems });
     } else {
-      for (const c of splitCount(cqCount, 2)) {
+      for (const c of splitCount(cqCount, 1)) {
         chunks.push({ cqCount: c, shortCount: 0, mcqCount: 0, englishItemCount: 0 });
       }
-      for (const s of splitCount(shortCount, 10)) {
+      for (const s of splitCount(shortCount, 6)) {
         chunks.push({ cqCount: 0, shortCount: s, mcqCount: 0, englishItemCount: 0 });
       }
-      for (const m of splitCount(mcqCount, 15)) {
+      for (const m of splitCount(mcqCount, 10)) {
         chunks.push({ cqCount: 0, shortCount: 0, mcqCount: m, englishItemCount: 0 });
       }
-      for (const e of splitCount(effectiveEnglishItems, 15)) {
+      for (const e of splitCount(effectiveEnglishItems, 8)) {
         chunks.push({ cqCount: 0, shortCount: 0, mcqCount: 0, englishItemCount: e });
       }
     }
@@ -644,7 +650,7 @@ export default async function handler(req: any, res: any) {
 ২. হ্যান্ড নোট আকারে উত্তর: প্রতিটি প্রশ্নের উত্তর (handNote) সহজ, সরল, প্রাঞ্জল ও স্পষ্ট ভাষায় লিখবে—coreIdea, explanation, bulletPoints ও প্রয়োজনীয় memoryTip থাকবে।
    ${
      compactMode
-       ? '- দ্রুত ও সংক্ষিপ্ত হ্যান্ড-নোট মোড: coreIdea ১টি ছোট লাইনে, explanation ২-৩টি স্পষ্ট ও সংক্ষিপ্ত লাইনে, bulletPoints ঠিক ২টি ছোট পয়েন্টে লিখবে এবং memoryTip সংক্ষিপ্ত/ঐচ্ছিক রাখবে যাতে দ্রুত তৈরি হয় এবং পড়তে পরিষ্কার থাকে।'
+       ? '- দ্রুত ও সংক্ষিপ্ত হ্যান্ড-নোট মোড: coreIdea ১টি ছোট লাইনে, explanation ২-৩টি স্পষ্ট ও সংক্ষিপ্ত লাইনে (গণিতে শুধু জরুরি ধাপ), bulletPoints ঠিক ২টি ছোট পয়েন্টে লিখবে এবং memoryTip ১ ছোট লাইনে বা খালি রাখবে যাতে অপ্রয়োজনীয় কথা ছাড়াই দ্রুত তৈরি হয়।'
        : ''
    }
    - লাইনের নিচে লাইন নিয়ম: গণিত ও বিজ্ঞান বিষয়ের সমাধানে প্রতিটি ধাপ ("দেওয়া আছে,", "আমরা জানি,", "বা,", "সুতরাং,", "বামপক্ষ =", "ডানপক্ষ =", "উত্তর:") আলাদা নতুন লাইনে লিখবে; দৃশ্যমান "\\n" অক্ষর বসাবে না।
@@ -666,7 +672,7 @@ ${syllabusStructureRule}
         : `সব প্রশ্ন ও উত্তর সম্পূর্ণ শুদ্ধ বাংলায় তৈরি করবে।`
     }`;
 
-    const chunkOutputs = await runPool(chunks, 10, async (chunk, cIdx) => {
+    const chunkOutputs = await runPool(chunks, 4, async (chunk, cIdx) => {
       const collectedCqs: any[] = [];
       const fallbackCqs: any[] = [];
       const collectedShorts: any[] = [];
@@ -674,7 +680,7 @@ ${syllabusStructureRule}
       const collectedEngs: any[] = [];
       let chunkCurriculumNote = '';
 
-      for (let attemptIdx = 0; attemptIdx < 3; attemptIdx++) {
+      for (let attemptIdx = 0; attemptIdx < 2; attemptIdx++) {
         const reqCq = attemptIdx === 0 ? chunk.cqCount : Math.max(0, chunk.cqCount - collectedCqs.length);
         const reqShort =
           attemptIdx === 0 ? chunk.shortCount : Math.max(0, chunk.shortCount - collectedShorts.length);

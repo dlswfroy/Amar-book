@@ -42,7 +42,7 @@ async function optimizeImageIfLarge(
   mime: string
 ): Promise<{ dataBase64: string; mimeType: string }> {
   const rawBase64 = await readFileAsBase64(file);
-  if (!mime.startsWith('image/') || file.size <= 1024 * 1024) {
+  if (!mime.startsWith('image/')) {
     return { dataBase64: rawBase64, mimeType: mime };
   }
 
@@ -50,9 +50,14 @@ async function optimizeImageIfLarge(
     const img = new Image();
     img.onload = () => {
       try {
-        const maxDim = 2000;
+        const maxDim = 1400;
         let { width, height } = img;
-        if (width > maxDim || height > maxDim) {
+        const needsResize = width > maxDim || height > maxDim;
+        if (!needsResize && file.size <= 220 * 1024 && mime === 'image/jpeg') {
+          resolve({ dataBase64: rawBase64, mimeType: mime });
+          return;
+        }
+        if (needsResize) {
           const scale = Math.min(maxDim / width, maxDim / height);
           width = Math.round(width * scale);
           height = Math.round(height * scale);
@@ -68,9 +73,9 @@ async function optimizeImageIfLarge(
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(0, 0, width, height);
         ctx.drawImage(img, 0, 0, width, height);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.86);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.78);
         const compressed = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
-        if (compressed.length < rawBase64.length) {
+        if (needsResize || compressed.length < rawBase64.length) {
           resolve({ dataBase64: compressed, mimeType: 'image/jpeg' });
         } else {
           resolve({ dataBase64: rawBase64, mimeType: mime });
@@ -111,7 +116,7 @@ export const FileSolverForm: React.FC<FileSolverFormProps> = ({
       return;
     }
 
-    const added: UploadedFilePayload[] = [];
+    const validFiles: Array<{ file: File; mime: string }> = [];
     for (const file of incoming) {
       const lower = file.name.toLowerCase();
       let mime = file.type.toLowerCase();
@@ -134,19 +139,24 @@ export const FileSolverForm: React.FC<FileSolverFormProps> = ({
         continue;
       }
 
-      const processed = await optimizeImageIfLarge(file, mime);
-      const previewUrl = processed.mimeType.startsWith('image/')
-        ? `data:${processed.mimeType};base64,${processed.dataBase64}`
-        : undefined;
-
-      added.push({
-        name: file.name,
-        mimeType: processed.mimeType,
-        sizeBytes: file.size,
-        dataBase64: processed.dataBase64,
-        previewUrl,
-      });
+      validFiles.push({ file, mime });
     }
+
+    const added = await Promise.all(
+      validFiles.map(async ({ file, mime }) => {
+        const processed = await optimizeImageIfLarge(file, mime);
+        const previewUrl = processed.mimeType.startsWith('image/')
+          ? `data:${processed.mimeType};base64,${processed.dataBase64}`
+          : undefined;
+        return {
+          name: file.name,
+          mimeType: processed.mimeType,
+          sizeBytes: file.size,
+          dataBase64: processed.dataBase64,
+          previewUrl,
+        };
+      })
+    );
 
     if (added.length > 0) {
       setFiles((prev) => [...prev, ...added]);

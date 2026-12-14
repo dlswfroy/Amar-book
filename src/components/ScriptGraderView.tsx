@@ -73,16 +73,21 @@ async function optimizeImageIfLarge(
   mime: string
 ): Promise<{ dataBase64: string; mimeType: string }> {
   const rawBase64 = await readFileAsBase64(file);
-  if (!mime.startsWith('image/') || file.size <= 900 * 1024) {
+  if (!mime.startsWith('image/')) {
     return { dataBase64: rawBase64, mimeType: mime };
   }
   return new Promise((resolve) => {
     const img = new Image();
     img.onload = () => {
       try {
-        const maxDim = 1800;
+        const maxDim = 1400;
         let { width, height } = img;
-        if (width > maxDim || height > maxDim) {
+        const needsResize = width > maxDim || height > maxDim;
+        if (!needsResize && file.size <= 220 * 1024 && mime === 'image/jpeg') {
+          resolve({ dataBase64: rawBase64, mimeType: mime });
+          return;
+        }
+        if (needsResize) {
           const scale = Math.min(maxDim / width, maxDim / height);
           width = Math.round(width * scale);
           height = Math.round(height * scale);
@@ -98,11 +103,13 @@ async function optimizeImageIfLarge(
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(0, 0, width, height);
         ctx.drawImage(img, 0, 0, width, height);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
-        resolve({
-          dataBase64: dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl,
-          mimeType: 'image/jpeg',
-        });
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.78);
+        const compressed = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+        if (needsResize || compressed.length < rawBase64.length) {
+          resolve({ dataBase64: compressed, mimeType: 'image/jpeg' });
+        } else {
+          resolve({ dataBase64: rawBase64, mimeType: mime });
+        }
       } catch {
         resolve({ dataBase64: rawBase64, mimeType: mime });
       }
@@ -125,8 +132,8 @@ async function parseFilesList(
     };
   }
 
-  const added: UploadedFilePayload[] = [];
   let errMsg: string | null = null;
+  const valid: Array<{ file: File; mime: string }> = [];
   for (const f of incoming) {
     const lower = f.name.toLowerCase();
     let mime = f.type.toLowerCase();
@@ -136,21 +143,28 @@ async function parseFilesList(
       else if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) mime = 'image/jpeg';
       else if (lower.endsWith('.webp')) mime = 'image/webp';
     }
+    if (mime === 'image/jpg') mime = 'image/jpeg';
     if (!['application/pdf', 'image/png', 'image/jpeg', 'image/webp'].includes(mime)) {
       errMsg = 'শুধু JPG, PNG, WEBP ছবি বা PDF ফাইল আপলোড করুন।';
       continue;
     }
-    const opt = await optimizeImageIfLarge(f, mime);
-    added.push({
-      name: f.name,
-      mimeType: opt.mimeType,
-      sizeBytes: f.size,
-      dataBase64: opt.dataBase64,
-      previewUrl: opt.mimeType.startsWith('image/')
-        ? `data:${opt.mimeType};base64,${opt.dataBase64}`
-        : undefined,
-    });
+    valid.push({ file: f, mime });
   }
+
+  const added = await Promise.all(
+    valid.map(async ({ file, mime }) => {
+      const opt = await optimizeImageIfLarge(file, mime);
+      return {
+        name: file.name,
+        mimeType: opt.mimeType,
+        sizeBytes: file.size,
+        dataBase64: opt.dataBase64,
+        previewUrl: opt.mimeType.startsWith('image/')
+          ? `data:${opt.mimeType};base64,${opt.dataBase64}`
+          : undefined,
+      };
+    })
+  );
   return { added, error: errMsg };
 }
 

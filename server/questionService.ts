@@ -19,6 +19,7 @@ function getAiClient(): GoogleGenAI {
   return new GoogleGenAI({
     apiKey,
     httpOptions: {
+      timeout: 24000,
       headers: {
         'User-Agent': 'aistudio-build',
       },
@@ -428,20 +429,19 @@ async function generateWithFallback(
   contents: string | { parts: Array<Record<string, unknown>> },
   systemInstruction: string,
   schema: Record<string, unknown> = questionPaperResponseSchema,
-  fastMode = false
+  fastMode = true
 ) {
   const attempts: Array<{ model: string; thinkingLevel?: ThinkingLevel; delayMs: number }> = fastMode
     ? [
         { model: 'gemini-3.5-flash-lite', delayMs: 0 },
-        { model: 'gemini-3.5-flash-lite', delayMs: 450 },
-        { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, delayMs: 700 },
-        { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, delayMs: 1400 },
+        { model: 'gemini-3.5-flash-lite', delayMs: 350 },
+        { model: 'gemini-3.5-flash-lite', delayMs: 800 },
+        { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, delayMs: 500 },
       ]
     : [
-        { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, delayMs: 0 },
-        { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, delayMs: 1200 },
-        { model: 'gemini-3.5-flash-lite', delayMs: 1000 },
-        { model: 'gemini-3.5-flash-lite', delayMs: 2000 },
+        { model: 'gemini-3.5-flash-lite', delayMs: 0 },
+        { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, delayMs: 350 },
+        { model: 'gemini-3.5-flash-lite', delayMs: 700 },
       ];
 
   let lastErr: unknown;
@@ -579,7 +579,7 @@ export async function generateQuestionPaper(rawBody: unknown) {
     throw new ServiceError(400, 'অনুগ্রহ করে অধ্যায়ের নাম লিখুন বা নির্বাচন করুন।');
   }
 
-  const compactMode = Boolean(body.compactMode) || totalQuestions > 15;
+  const compactMode = body.compactMode !== false;
   const externalBatchIndex = Number(body.batchIndex || 0);
   const externalTotalBatches = Number(body.totalBatches || 0);
 
@@ -592,24 +592,24 @@ export async function generateQuestionPaper(rawBody: unknown) {
 
   const chunks: ChunkSpec[] = [];
   if (
-    cqCount <= 2 &&
-    shortCount <= 10 &&
-    mcqCount <= 15 &&
-    effectiveEnglishItems <= 15 &&
-    totalQuestions <= 15
+    totalQuestions <= 5 &&
+    cqCount <= 1 &&
+    shortCount <= 5 &&
+    mcqCount <= 5 &&
+    effectiveEnglishItems <= 5
   ) {
     chunks.push({ cqCount, shortCount, mcqCount, englishItemCount: effectiveEnglishItems });
   } else {
-    for (const c of splitCount(cqCount, 2)) {
+    for (const c of splitCount(cqCount, 1)) {
       chunks.push({ cqCount: c, shortCount: 0, mcqCount: 0, englishItemCount: 0 });
     }
-    for (const s of splitCount(shortCount, 10)) {
+    for (const s of splitCount(shortCount, 6)) {
       chunks.push({ cqCount: 0, shortCount: s, mcqCount: 0, englishItemCount: 0 });
     }
-    for (const m of splitCount(mcqCount, 15)) {
+    for (const m of splitCount(mcqCount, 10)) {
       chunks.push({ cqCount: 0, shortCount: 0, mcqCount: m, englishItemCount: 0 });
     }
-    for (const e of splitCount(effectiveEnglishItems, 15)) {
+    for (const e of splitCount(effectiveEnglishItems, 8)) {
       chunks.push({ cqCount: 0, shortCount: 0, mcqCount: 0, englishItemCount: e });
     }
   }
@@ -648,7 +648,7 @@ export async function generateQuestionPaper(rawBody: unknown) {
 ২. হ্যান্ড নোট আকারে উত্তর: প্রতিটি প্রশ্নের উত্তর (handNote) সহজ, সরল, প্রাঞ্জল ও স্পষ্ট ভাষায় লিখবে—coreIdea, explanation, bulletPoints ও প্রয়োজনীয় memoryTip থাকবে।
    ${
      compactMode
-       ? '- দ্রুত ও সংক্ষিপ্ত হ্যান্ড-নোট মোড: coreIdea ১টি ছোট লাইনে, explanation ২-৩টি স্পষ্ট ও সংক্ষিপ্ত লাইনে, bulletPoints ঠিক ২টি ছোট পয়েন্টে লিখবে এবং memoryTip সংক্ষিপ্ত/ঐচ্ছিক রাখবে যাতে দ্রুত তৈরি হয় এবং পড়তে পরিষ্কার থাকে।'
+       ? '- দ্রুত ও সংক্ষিপ্ত হ্যান্ড-নোট মোড: coreIdea ১টি ছোট লাইনে, explanation ২-৩টি স্পষ্ট ও সংক্ষিপ্ত লাইনে (গণিতে শুধু জরুরি ধাপ), bulletPoints ঠিক ২টি ছোট পয়েন্টে লিখবে এবং memoryTip ১ ছোট লাইনে বা খালি রাখবে যাতে অপ্রয়োজনীয় কথা ছাড়াই দ্রুত তৈরি হয়।'
        : ''
    }
    - লাইনের নিচে লাইন নিয়ম: গণিত ও বিজ্ঞান বিষয়ের সমাধানে প্রতিটি ধাপ ("দেওয়া আছে,", "আমরা জানি,", "বা,", "সুতরাং,", "বামপক্ষ =", "ডানপক্ষ =", "উত্তর:") আলাদা নতুন লাইনে লিখবে; দৃশ্যমান "\\n" অক্ষর বসাবে না।
@@ -670,7 +670,7 @@ ${syllabusStructureRule}
       : `সব প্রশ্ন ও উত্তর সম্পূর্ণ শুদ্ধ বাংলায় তৈরি করবে।`
   }`;
 
-  const chunkOutputs = await runPool(chunks, 10, async (chunk, cIdx) => {
+  const chunkOutputs = await runPool(chunks, 4, async (chunk, cIdx) => {
     const collectedCqs: any[] = [];
     const fallbackCqs: any[] = [];
     const collectedShorts: any[] = [];
@@ -678,7 +678,7 @@ ${syllabusStructureRule}
     const collectedEngs: any[] = [];
     let chunkCurriculumNote = '';
 
-    for (let attemptIdx = 0; attemptIdx < 3; attemptIdx++) {
+    for (let attemptIdx = 0; attemptIdx < 2; attemptIdx++) {
       const reqCq = attemptIdx === 0 ? chunk.cqCount : Math.max(0, chunk.cqCount - collectedCqs.length);
       const reqShort =
         attemptIdx === 0 ? chunk.shortCount : Math.max(0, chunk.shortCount - collectedShorts.length);
@@ -1072,9 +1072,9 @@ export async function solveUploadedFiles(rawBody: unknown) {
 ৩. যদি ফাইলে সরাসরি প্রশ্ন না থেকে বইয়ের পাতা, লেকচার শিট বা প্যাসেজ থাকে, তবে সেই বিষয়বস্তুর ওপর ভিত্তি করে গুরুত্বপূর্ণ প্রশ্ন তৈরি করে প্রতিটির বিস্তারিত হ্যান্ড নোট সমাধান তৈরি করা।
 ৪. প্রতিটি হ্যান্ড নোট উত্তরে (handNote) অবশ্যই থাকবে:
    - coreIdea: এক লাইনে মূল উত্তর বা ফলাফল
-   - explanation: একদম সহজ-সরল ভাষায় ধাপে ধাপে নির্ভুল সমাধান। **অবশ্যই লাইনের নিচে লাইন (Line-by-Line) নিয়ম মানবে**: গণিত বা বিজ্ঞানের সমাধানে প্রতিটি সমীকরণ, "দেওয়া আছে,", "আমরা জানি,", "বা,", "সুতরাং,", "বামপক্ষ =", "ডানপক্ষ =" আলাদা নতুন লাইনে লিখবে—কখনোই এক প্যারাগ্রাফে গাদাগাদি করে লিখবে না এবং লেখার ভেতরে দৃশ্যমান "\\n" অক্ষর রাখবে না।
-   - bulletPoints: মনে রাখার ৩-৪টি মূল পয়েন্ট
-   - memoryTip: সহজ কৌশল বা টিপস
+   - explanation: সংক্ষিপ্ত, সহজ ও স্পষ্ট ধাপে ধাপে সমাধান। **অবশ্যই লাইনের নিচে লাইন নিয়ম মানবে**: গণিত/বিজ্ঞানের সমাধানে প্রতিটি সমীকরণ, "দেওয়া আছে,", "আমরা জানি,", "বা,", "সুতরাং,", "বামপক্ষ =", "ডানপক্ষ =" আলাদা নতুন লাইনে লিখবে; দৃশ্যমান "\\n" অক্ষর রাখবে না।
+   - bulletPoints: মনে রাখার ২টি মূল পয়েন্ট
+   - memoryTip: ১ ছোট লাইনে সহজ টিপস (ঐচ্ছিক)
 ৫. গাণিতিক ও বৈজ্ঞানিক সমীকরণ পরিষ্কার LaTeX ফরম্যাটে ($...$) লিখবে (JSON-এ ব্যাকস্ল্যাশ ডাবল করবে যেমন \\\\frac, \\\\left, \\\\right এবং multi-digit subscript বন্ধনীতে যেমন \\\\log_{10} লিখবে; cosec লিখতে \\\\csc বা cosec ব্যবহার করবে, \\\\operatorname{...} ব্যবহার করবে না)।
 ৬. ফাইলে কোনো প্রশ্ন বা সমস্যার সাথে জ্যামিতিক/বৈজ্ঞানিক চিত্র বোঝানোর প্রয়োজন হলে svgDiagram-এ পরিষ্কার ও লেবেলযুক্ত <svg viewBox="0 0 420 230" xmlns="http://www.w3.org/2000/svg">...</svg> তৈরি করে দেবে।
 ৭. প্রতিটি প্রশ্নের difficulty ফিল্ডে "সহজ", "মধ্যমান" অথবা "কঠিন" লিখবে।`;
@@ -1091,7 +1091,8 @@ ${customInstructions ? `- ব্যবহারকারীর অতিরি�
     ai,
     { parts: [...fileParts, { text: userPrompt }] },
     systemInstruction,
-    fileSolveResponseSchema
+    fileSolveResponseSchema,
+    true
   );
 
   const rawText = response.text;
@@ -1552,7 +1553,7 @@ export async function gradeStudentScript(rawBody: unknown) {
 ১. আপলোড করা শিক্ষার্থীর হাতে লেখা বা PDF উত্তরপত্রটি (খাতা) মনোযোগ দিয়ে পড়া।
 ২. ${questionContext ? 'নিচে নির্বাচিত একটি নির্দিষ্ট প্রশ্নপত্র দেওয়া আছে। অবশ্যই সেই প্রশ্নপত্রের প্রতিটি প্রশ্ন নম্বর, উপ-প্রশ্ন (ক, খ, গ, ঘ) ও বরাদ্দকৃত নম্বরের (maxMarks) সাথে শিক্ষার্থীর খাতার উত্তর মিলিয়ে মূল্যায়ন করবে।' : 'প্রতিটি প্রশ্নের উত্তর আলাদা আলাদা করে (questionLabel যেমন "১(ক)", "১(খ)" বা "প্রশ্ন ২") মূল্যায়ন করা, শিক্ষার্থী কী লিখেছে তার সংক্ষিপ্ত সারসংক্ষেপ দেওয়া এবং বোর্ডের রুব্রিক অনুযায়ী ন্যায্য নম্বর (awardedMarks / maxMarks) প্রদান করা।'}
 ৩. শিক্ষার্থীর বানান, সূত্র প্রয়োগ, হিসাবের ভুল বা যুক্তির ঘাটতি থাকলে mistakes তালিকায় পরিষ্কারভাবে চিহ্নিত করা।
-৪. প্রতিটি প্রশ্নের জন্য একটি আদর্শ ও সহজ-সরল হ্যান্ড-নোট সঠিক সমাধান (correctedAnswer) তৈরি করা। গণিত/বিজ্ঞানের সমাধানে প্রতিটি ধাপ নতুন লাইনে লিখবে।`;
+৪. প্রতিটি প্রশ্নের জন্য সংক্ষিপ্ত ও নির্ভুল হ্যান্ড-নোট সমাধান (correctedAnswer: ১ লাইনে coreIdea, ২-৩ লাইনে ধাপে ধাপে explanation ও ২টি bulletPoints) দেবে। গণিত/বিজ্ঞানের সমাধানে প্রতিটি ধাপ নতুন লাইনে লিখবে।`;
 
   const userPrompt = `শিক্ষার্থীর এই উত্তরপত্র (খাতা) বোর্ড পরীক্ষার নিয়ম অনুযায়ী মূল্যায়ন করো:
 - শ্রেণি: ${classLevel}
@@ -1568,7 +1569,7 @@ ${questionContext ? `\n=== নির্বাচিত প্রশ্নপত�
     { parts: [...fileParts, { text: userPrompt }] },
     systemInstruction,
     scriptGradingSchema,
-    false
+    true
   );
 
   const rawText = response.text;
@@ -1644,7 +1645,7 @@ ${subject ? `- বিষয়: ${subject}` : ''}
     { parts: [...fileParts, { text: userPrompt }] },
     systemInstruction,
     questionExtractSchema,
-    false
+    true
   );
 
   const rawText = response.text;
@@ -1691,7 +1692,7 @@ export async function checkOmrSheet(rawBody: unknown) {
     { parts: [{ inlineData: { mimeType: mime, data: base64 } }, { text: userPrompt }] },
     systemInstruction,
     omrCheckSchema,
-    false
+    true
   );
 
   const rawText = response.text;

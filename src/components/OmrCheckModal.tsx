@@ -16,7 +16,7 @@ function fileToCompressedBase64(file: File): Promise<{ dataBase64: string; mimeT
       const img = new Image();
       img.onload = () => {
         try {
-          const maxDim = 1800;
+          const maxDim = 1400;
           let { width, height } = img;
           if (width > maxDim || height > maxDim) {
             const scale = Math.min(maxDim / width, maxDim / height);
@@ -34,7 +34,7 @@ function fileToCompressedBase64(file: File): Promise<{ dataBase64: string; mimeT
           ctx.fillStyle = '#ffffff';
           ctx.fillRect(0, 0, width, height);
           ctx.drawImage(img, 0, 0, width, height);
-          const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
+          const dataUrl = canvas.toDataURL('image/jpeg', 0.78);
           resolve({
             dataBase64: dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl,
             mimeType: 'image/jpeg',

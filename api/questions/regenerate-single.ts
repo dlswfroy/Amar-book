@@ -18,7 +18,7 @@ function getAiClient(): GoogleGenAI {
   }
   return new GoogleGenAI({
     apiKey,
-    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    httpOptions: { timeout: 24000, headers: { 'User-Agent': 'aistudio-build' } },
   });
 }
 

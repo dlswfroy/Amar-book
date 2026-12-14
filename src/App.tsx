@@ -446,16 +446,16 @@ export default function App() {
 
     try {
       const isSingleFastBatch =
-        effectiveCq <= 4 &&
-        req.shortCount <= 20 &&
-        req.mcqCount <= 25 &&
-        effectiveSpecial <= 20 &&
-        totalRequested <= 25;
+        effectiveCq <= 3 &&
+        req.shortCount <= 12 &&
+        req.mcqCount <= 20 &&
+        effectiveSpecial <= 15 &&
+        totalRequested <= 20;
 
       if (isSingleFastBatch) {
         const generated = await postJsonApi<GeneratedQuestionPaper>(
           '/api/questions/generate',
-          normalizedReq,
+          { ...normalizedReq, compactMode: true },
           'প্রশ্ন তৈরি করতে সমস্যা হয়েছে।'
         );
         await persistPaper(generated);
@@ -470,16 +470,16 @@ export default function App() {
         englishItemCount: number;
       };
       const batches: BatchCounts[] = [];
-      for (const c of splitBatchCounts(effectiveCq, 4)) {
+      for (const c of splitBatchCounts(effectiveCq, 3)) {
         batches.push({ cqCount: c, shortCount: 0, mcqCount: 0, englishItemCount: 0 });
       }
-      for (const s of splitBatchCounts(req.shortCount, 20)) {
+      for (const s of splitBatchCounts(req.shortCount, 12)) {
         batches.push({ cqCount: 0, shortCount: s, mcqCount: 0, englishItemCount: 0 });
       }
-      for (const m of splitBatchCounts(req.mcqCount, 25)) {
+      for (const m of splitBatchCounts(req.mcqCount, 20)) {
         batches.push({ cqCount: 0, shortCount: 0, mcqCount: m, englishItemCount: 0 });
       }
-      for (const e of splitBatchCounts(effectiveSpecial, 20)) {
+      for (const e of splitBatchCounts(effectiveSpecial, 15)) {
         batches.push({ cqCount: 0, shortCount: 0, mcqCount: 0, englishItemCount: e });
       }
 
@@ -551,7 +551,7 @@ export default function App() {
       };
 
       let cursor = 0;
-      const concurrency = Math.min(5, batches.length);
+      const concurrency = Math.min(4, batches.length);
 
       const worker = async () => {
         while (cursor < batches.length) {

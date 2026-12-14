@@ -62,10 +62,10 @@ async function generateWithFallback(
   systemInstruction: string
 ) {
   const attempts: Array<{ model: string; thinkingLevel?: ThinkingLevel; delayMs: number }> = [
-    { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, delayMs: 0 },
-    { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, delayMs: 1200 },
-    { model: 'gemini-3.5-flash-lite', delayMs: 800 },
-    { model: 'gemini-3.5-flash-lite', delayMs: 1600 },
+    { model: 'gemini-3.5-flash-lite', delayMs: 0 },
+    { model: 'gemini-3.5-flash-lite', delayMs: 250 },
+    { model: 'gemini-3.5-flash-lite', delayMs: 500 },
+    { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, delayMs: 400 },
   ];
 
   let lastErr: unknown;
@@ -179,7 +179,7 @@ export default async function handler(req: any, res: any) {
 
     const ai = new GoogleGenAI({
       apiKey,
-      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      httpOptions: { timeout: 24000, headers: { 'User-Agent': 'aistudio-build' } },
     });
 
     const systemInstruction = `তুমি একটি নিখুঁত OMR উত্তরপত্র স্ক্যানার। ছবি থেকে ১ থেকে ${answerKey.length} নম্বর পর্যন্ত প্রতিটি প্রশ্নের কোন বৃত্তটি (ক, খ, গ, অথবা ঘ) ভরাট করা হয়েছে তা শনাক্ত করো। খালি থাকলে "BLANK" এবং একাধিক ভরাট থাকলে "MULTIPLE" লিখবে।`;

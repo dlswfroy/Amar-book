@@ -19,6 +19,7 @@ function getAiClient(): GoogleGenAI {
   return new GoogleGenAI({
     apiKey,
     httpOptions: {
+      timeout: 24000,
       headers: {
         'User-Agent': 'aistudio-build',
       },
@@ -289,10 +290,10 @@ async function generateWithFallback(
   systemInstruction: string
 ) {
   const attempts: Array<{ model: string; thinkingLevel?: ThinkingLevel; delayMs: number }> = [
-    { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, delayMs: 0 },
-    { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, delayMs: 1200 },
-    { model: 'gemini-3.5-flash-lite', delayMs: 1000 },
-    { model: 'gemini-3.5-flash-lite', delayMs: 2000 },
+    { model: 'gemini-3.5-flash-lite', delayMs: 0 },
+    { model: 'gemini-3.5-flash-lite', delayMs: 250 },
+    { model: 'gemini-3.5-flash-lite', delayMs: 500 },
+    { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, delayMs: 400 },
   ];
 
   let lastErr: unknown;
@@ -425,11 +426,11 @@ export default async function handler(req: any, res: any) {
 ১. আপলোড করা PDF বা ছবি (JPG/PNG) খুব মনোযোগ দিয়ে পড়া এবং ভেতরের সমস্ত প্রশ্ন, উদ্দীপক, অঙ্ক, সমীকরণ, চিত্র বা পাঠ্যাংশ নির্ভুলভাবে বের করা।
 ২. যদি ফাইলে সৃজনশীল (CQ), সংক্ষিপ্ত প্রশ্ন, বহুনির্বাচনী (MCQ) বা ইংরেজি Grammar/Vocabulary প্রশ্ন থাকে, তবে সেগুলোকে যথাক্রমে cqQuestions, shortQuestions, mcqQuestions ও englishItems-এ সঠিকভাবে সাজিয়ে প্রতিটির **শতভাগ সঠিক ও সহজ সরল হ্যান্ড নোট সমাধান** তৈরি করা।
 ৩. যদি ফাইলে সরাসরি প্রশ্ন না থেকে বইয়ের পাতা, লেকচার শিট বা প্যাসেজ থাকে, তবে সেই বিষয়বস্তুর ওপর ভিত্তি করে গুরুত্বপূর্ণ প্রশ্ন তৈরি করে প্রতিটির বিস্তারিত হ্যান্ড নোট সমাধান তৈরি করা।
-৪. প্রতিটি হ্যান্ড নোট উত্তরে (handNote) অবশ্যই থাকবে:
-   - coreIdea: এক লাইনে মূল উত্তর বা ফলাফল
-   - explanation: একদম সহজ-সরল ভাষায় ধাপে ধাপে নির্ভুল সমাধান। **অবশ্যই লাইনের নিচে লাইন (Line-by-Line) নিয়ম মানবে**: গণিত বা বিজ্ঞানের সমাধানে প্রতিটি সমীকরণ, "দেওয়া আছে,", "আমরা জানি,", "বা,", "সুতরাং,", "বামপক্ষ =", "ডানপক্ষ =" আলাদা নতুন লাইনে লিখবে—কখনোই এক প্যারাগ্রাফে গাদাগাদি করে লিখবে না এবং লেখার ভেতরে দৃশ্যমান "\\n" অক্ষর রাখবে না।
-   - bulletPoints: মনে রাখার ৩-৪টি মূল পয়েন্ট
-   - memoryTip: সহজ কৌশল বা টিপস
+৪. প্রতিটি হ্যান্ড নোট উত্তরে (handNote) থাকবে:
+   - coreIdea: ১ ছোট লাইনে মূল উত্তর
+   - explanation: সংক্ষিপ্ত ও স্পষ্ট ধাপে ধাপে সমাধান। **লাইনের নিচে লাইন নিয়ম**: গণিত বা বিজ্ঞানের সমাধানে প্রতিটি সমীকরণ, "দেওয়া আছে,", "আমরা জানি,", "বা,", "সুতরাং," আলাদা নতুন লাইনে লিখবে; দৃশ্যমান "\\n" অক্ষর রাখবে না।
+   - bulletPoints: মনে রাখার ২টি মূল পয়েন্ট
+   - memoryTip: ১ ছোট লাইনে সহজ টিপস (ঐচ্ছিক)
 ৫. গাণিতিক ও বৈজ্ঞানিক সমীকরণ পরিষ্কার LaTeX ফরম্যাটে ($...$) লিখবে (JSON-এ ব্যাকস্ল্যাশ ডাবল করবে যেমন \\\\frac, \\\\left, \\\\right এবং multi-digit subscript বন্ধনীতে যেমন \\\\log_{10} লিখবে; cosec লিখতে \\\\csc বা cosec ব্যবহার করবে, \\\\operatorname{...} ব্যবহার করবে না)।
 ৬. ফাইলে কোনো প্রশ্ন বা সমস্যার সাথে জ্যামিতিক/বৈজ্ঞানিক চিত্র বোঝানোর প্রয়োজন হলে svgDiagram-এ পরিষ্কার ও লেবেলযুক্ত <svg viewBox="0 0 420 230" xmlns="http://www.w3.org/2000/svg">...</svg> তৈরি করে দেবে।
 ৭. প্রতিটি প্রশ্নের difficulty ফিল্ডে "সহজ", "মধ্যমান" অথবা "কঠিন" লিখবে।`;
