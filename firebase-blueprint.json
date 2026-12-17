@@ -484,6 +484,10 @@
           "type": "string",
           "maxLength": 30000
         },
+        "mcqAnswerKey": {
+          "type": "array",
+          "description": "Auto-solved or edited MCQ answer key extracted from the uploaded question paper."
+        },
         "sourceType": {
           "type": "string",
           "enum": ["uploaded", "text"]
@@ -574,6 +578,10 @@
         },
         "items": {
           "type": "array"
+        },
+        "mcqEvaluation": {
+          "type": "object",
+          "description": "Optional unified MCQ grading breakdown evaluated alongside written answers."
         },
         "clientCreatedAt": {
           "type": "string",

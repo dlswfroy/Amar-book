@@ -1138,6 +1138,7 @@ export async function fetchGradingQuestions(uid: string): Promise<GradingQuestio
         subject: String(data.subject || ''),
         totalMarks: Number(data.totalMarks || 20),
         questionText: String(data.questionText || ''),
+        mcqAnswerKey: Array.isArray(data.mcqAnswerKey) ? data.mcqAnswerKey : undefined,
         sourceType: data.sourceType === 'uploaded' ? 'uploaded' : 'text',
         fileCount: Number(data.fileCount || 0),
         createdAt: String(data.clientCreatedAt || new Date().toISOString()),
@@ -1159,6 +1160,18 @@ export async function saveGradingQuestion(
   const path = `users/${uid}/gradingQuestions/${safeId}`;
   await ensureUserProfile(user);
 
+  const cleanMcqKey = Array.isArray(item.mcqAnswerKey)
+    ? stripUndefined(
+        item.mcqAnswerKey.slice(0, 100).map((m, idx) => ({
+          number: Math.max(1, Math.round(Number(m.number || idx + 1))),
+          ...(m.question ? { question: clampStr(String(m.question), 300) } : {}),
+          correctLabel: (['ক', 'খ', 'গ', 'ঘ'].includes(m.correctLabel)
+            ? m.correctLabel
+            : 'ক') as 'ক' | 'খ' | 'গ' | 'ঘ',
+        }))
+      )
+    : undefined;
+
   const normalized: GradingQuestionSet = {
     ...item,
     id: safeId,
@@ -1167,8 +1180,9 @@ export async function saveGradingQuestion(
     subject: clampStr(item.subject.trim() || 'সাধারণ বিষয়', 120),
     totalMarks: Math.max(1, Math.min(500, Math.round(Number(item.totalMarks || 20)))),
     questionText: clampStr(item.questionText.trim() || 'প্রশ্নপত্র', 30000),
+    ...(cleanMcqKey && cleanMcqKey.length > 0 ? { mcqAnswerKey: cleanMcqKey } : {}),
     sourceType: item.sourceType === 'uploaded' ? 'uploaded' : 'text',
-    fileCount: Math.max(0, Math.min(10, Math.round(Number(item.fileCount || 0)))),
+    fileCount: Math.max(0, Math.min(30, Math.round(Number(item.fileCount || 0)))),
     createdAt: clampStr(item.createdAt || new Date().toISOString(), 64),
   };
 
@@ -1181,6 +1195,7 @@ export async function saveGradingQuestion(
       subject: normalized.subject,
       totalMarks: normalized.totalMarks,
       questionText: normalized.questionText,
+      ...(normalized.mcqAnswerKey ? { mcqAnswerKey: normalized.mcqAnswerKey } : {}),
       sourceType: normalized.sourceType,
       fileCount: normalized.fileCount,
       clientCreatedAt: normalized.createdAt,
@@ -1201,6 +1216,18 @@ export async function updateGradingQuestion(
   const safeId = sanitizeDocId(item.id);
   const path = `users/${uid}/gradingQuestions/${safeId}`;
 
+  const cleanMcqKey = Array.isArray(item.mcqAnswerKey)
+    ? stripUndefined(
+        item.mcqAnswerKey.slice(0, 100).map((m, idx) => ({
+          number: Math.max(1, Math.round(Number(m.number || idx + 1))),
+          ...(m.question ? { question: clampStr(String(m.question), 300) } : {}),
+          correctLabel: (['ক', 'খ', 'গ', 'ঘ'].includes(m.correctLabel)
+            ? m.correctLabel
+            : 'ক') as 'ক' | 'খ' | 'গ' | 'ঘ',
+        }))
+      )
+    : undefined;
+
   const normalized: GradingQuestionSet = {
     ...item,
     id: safeId,
@@ -1209,6 +1236,7 @@ export async function updateGradingQuestion(
     subject: clampStr(item.subject.trim() || 'সাধারণ বিষয়', 120),
     totalMarks: Math.max(1, Math.min(500, Math.round(Number(item.totalMarks || 20)))),
     questionText: clampStr(item.questionText.trim() || 'প্রশ্নপত্র', 30000),
+    ...(cleanMcqKey ? { mcqAnswerKey: cleanMcqKey } : {}),
   };
 
   try {
@@ -1218,6 +1246,7 @@ export async function updateGradingQuestion(
       subject: normalized.subject,
       totalMarks: normalized.totalMarks,
       questionText: normalized.questionText,
+      ...(cleanMcqKey ? { mcqAnswerKey: cleanMcqKey } : {}),
       updatedAt: serverTimestamp(),
     });
     return normalized;
@@ -1260,6 +1289,10 @@ export async function fetchGradedScripts(uid: string): Promise<GradedScriptRecor
         gradeSummary: String(data.gradeSummary || ''),
         overallFeedback: String(data.overallFeedback || ''),
         items: Array.isArray(data.items) ? data.items : [],
+        mcqEvaluation:
+          data.mcqEvaluation && typeof data.mcqEvaluation === 'object'
+            ? (data.mcqEvaluation as GradedScriptRecord['mcqEvaluation'])
+            : undefined,
         createdAt: String(data.clientCreatedAt || new Date().toISOString()),
       };
     });
@@ -1279,12 +1312,24 @@ export async function saveGradedScript(
   const path = `users/${uid}/gradedScripts/${safeId}`;
   await ensureUserProfile(user);
 
+  const cleanMcqEval = record.mcqEvaluation
+    ? stripUndefined({
+        hasMcq: Boolean(record.mcqEvaluation.hasMcq),
+        mcqTotal: Math.max(0, Number(record.mcqEvaluation.mcqTotal || 0)),
+        mcqCorrect: Math.max(0, Number(record.mcqEvaluation.mcqCorrect || 0)),
+        mcqWrong: Math.max(0, Number(record.mcqEvaluation.mcqWrong || 0)),
+        mcqBlank: Math.max(0, Number(record.mcqEvaluation.mcqBlank || 0)),
+        mcqScore: Math.max(0, Number(record.mcqEvaluation.mcqScore || 0)),
+        mcqItems: (record.mcqEvaluation.mcqItems || []).slice(0, 100),
+      })
+    : undefined;
+
   const normalized: GradedScriptRecord = {
     ...record,
     id: safeId,
     classLevel: clampStr(record.classLevel.trim() || '৯ম-১০ম শ্রেণি (এসএসসি)', 120),
     subject: clampStr(record.subject.trim() || 'সাধারণ বিষয়', 120),
-    studentRoll: clampStr(record.studentRoll.trim() || 'রোল উল্লেখ নেই', 60),
+    studentRoll: clampStr(record.studentRoll.trim() || 'রোল শনাক্ত হয়নি', 60),
     studentName: clampStr(record.studentName.trim() || 'শিক্ষার্থী', 120),
     questionId: clampStr(record.questionId || '', 128),
     questionTitle: clampStr(record.questionTitle || '', 200),
@@ -1293,6 +1338,7 @@ export async function saveGradedScript(
     gradeSummary: clampStr(record.gradeSummary || '', 300),
     overallFeedback: clampStr(record.overallFeedback || '', 4000),
     items: stripUndefined((record.items || []).slice(0, 100)),
+    ...(cleanMcqEval ? { mcqEvaluation: cleanMcqEval } : {}),
     createdAt: clampStr(record.createdAt || new Date().toISOString(), 64),
   };
 
@@ -1311,6 +1357,7 @@ export async function saveGradedScript(
       gradeSummary: normalized.gradeSummary,
       overallFeedback: normalized.overallFeedback,
       items: normalized.items,
+      ...(normalized.mcqEvaluation ? { mcqEvaluation: normalized.mcqEvaluation } : {}),
       clientCreatedAt: normalized.createdAt,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),

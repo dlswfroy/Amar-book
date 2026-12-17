@@ -166,7 +166,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'ownerId', 'title', 'classLevel', 'subject', 'totalMarks',
-          'questionText', 'sourceType', 'fileCount', 'clientCreatedAt', 'createdAt', 'updatedAt'
+          'questionText', 'mcqAnswerKey', 'sourceType', 'fileCount', 'clientCreatedAt', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id) && data.id == questionId
         && isValidId(data.ownerId) && data.ownerId == userId && data.ownerId == request.auth.uid
@@ -175,8 +175,13 @@ service cloud.firestore {
         && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 120
         && (data.totalMarks is int || data.totalMarks is float) && data.totalMarks >= 1 && data.totalMarks <= 500
         && data.questionText is string && data.questionText.size() >= 1 && data.questionText.size() <= 30000
+        && (!('mcqAnswerKey' in data) || (
+          data.mcqAnswerKey is list
+          && data.mcqAnswerKey.size() <= 100
+          && (data.mcqAnswerKey.size() == 0 || data.mcqAnswerKey[0] is map)
+        ))
         && data.sourceType in ['uploaded', 'text']
-        && (data.fileCount is int || data.fileCount is float) && data.fileCount >= 0 && data.fileCount <= 10
+        && (data.fileCount is int || data.fileCount is float) && data.fileCount >= 0 && data.fileCount <= 30
         && data.clientCreatedAt is string && data.clientCreatedAt.size() >= 1 && data.clientCreatedAt.size() <= 64
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -191,7 +196,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'ownerId', 'classLevel', 'subject', 'studentRoll', 'studentName',
           'questionId', 'questionTitle', 'totalAwarded', 'totalPossible',
-          'gradeSummary', 'overallFeedback', 'items', 'clientCreatedAt', 'createdAt', 'updatedAt'
+          'gradeSummary', 'overallFeedback', 'items', 'mcqEvaluation', 'clientCreatedAt', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id) && data.id == scriptId
         && isValidId(data.ownerId) && data.ownerId == userId && data.ownerId == request.auth.uid
@@ -207,6 +212,7 @@ service cloud.firestore {
         && data.overallFeedback is string && data.overallFeedback.size() <= 4000
         && data.items is list && data.items.size() <= 100
         && (data.items.size() == 0 || data.items[0] is map)
+        && (!('mcqEvaluation' in data) || (data.mcqEvaluation is map && data.mcqEvaluation.keys().size() <= 10))
         && data.clientCreatedAt is string && data.clientCreatedAt.size() >= 1 && data.clientCreatedAt.size() <= 64
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -440,7 +446,7 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'title', 'classLevel', 'subject', 'totalMarks', 'questionText', 'updatedAt'
+            'title', 'classLevel', 'subject', 'totalMarks', 'questionText', 'mcqAnswerKey', 'updatedAt'
           ]);
         allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(questionId);
       }

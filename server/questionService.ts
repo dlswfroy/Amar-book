@@ -8,7 +8,7 @@ export class ServiceError extends Error {
   }
 }
 
-function getAiClient(): GoogleGenAI {
+function getAiClient(timeoutMs = 24000): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
     throw new ServiceError(
@@ -19,7 +19,7 @@ function getAiClient(): GoogleGenAI {
   return new GoogleGenAI({
     apiKey,
     httpOptions: {
-      timeout: 24000,
+      timeout: timeoutMs,
       headers: {
         'User-Agent': 'aistudio-build',
       },
@@ -1266,6 +1266,14 @@ const scriptGradingSchema = {
   type: Type.OBJECT,
   properties: {
     studentDetectedName: { type: Type.STRING },
+    detectedRoll: {
+      type: Type.STRING,
+      description: 'কভার পেজ বা খাতার প্রথম পাতা থেকে শিক্ষার্থীর রোল নম্বর (না থাকলে খালি স্ট্রিং "")',
+    },
+    detectedClass: {
+      type: Type.STRING,
+      description: 'কভার পেজ থেকে শিক্ষার্থীর শ্রেণি যেমন ৬ষ্ঠ/৭ম/৮ম/৯ম/১০ম (না থাকলে খালি স্ট্রিং "")',
+    },
     subject: { type: Type.STRING },
     totalAwarded: { type: Type.NUMBER },
     totalPossible: { type: Type.NUMBER },
@@ -1295,15 +1303,32 @@ const scriptGradingSchema = {
         ],
       },
     },
+    mcqAnswersDetected: {
+      type: Type.ARRAY,
+      description:
+        'খাতায় কোনো বহুনির্বাচনী (MCQ / OMR / বৃত্ত ভরাট / টিক চিহ্ন) উত্তর থাকলে প্রতিটির প্রশ্ন নম্বর, শিক্ষার্থীর দেওয়া উত্তর (ক/খ/গ/ঘ/BLANK/MULTIPLE) এবং সঠিক উত্তর (ক/খ/গ/ঘ)। MCQ না থাকলে [] দেবে।',
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          number: { type: Type.INTEGER },
+          markedLabel: { type: Type.STRING },
+          expectedCorrectLabel: { type: Type.STRING },
+        },
+        required: ['number', 'markedLabel'],
+      },
+    },
   },
   required: [
     'studentDetectedName',
+    'detectedRoll',
+    'detectedClass',
     'subject',
     'totalAwarded',
     'totalPossible',
     'gradeSummary',
     'overallFeedback',
     'items',
+    'mcqAnswersDetected',
   ],
 };
 
@@ -1344,8 +1369,22 @@ const questionExtractSchema = {
       type: Type.STRING,
       description: 'সব প্রশ্ন, উপ-প্রশ্ন (ক, খ, গ, ঘ), নম্বর বণ্টন ও প্রযোজ্য ক্ষেত্রে MCQ বিকল্পের পূর্ণাঙ্গ টেক্সট',
     },
+    mcqAnswerKey: {
+      type: Type.ARRAY,
+      description:
+        'প্রশ্নপত্রে বহুনির্বাচনী (MCQ) প্রশ্ন থাকলে প্রতিটির ক্রমিক নম্বর, সংক্ষিপ্ত প্রশ্ন ও নির্ভুল সঠিক উত্তর (ক/খ/গ/ঘ)। MCQ না থাকলে খালি [] দেবে।',
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          number: { type: Type.INTEGER },
+          question: { type: Type.STRING },
+          correctLabel: { type: Type.STRING, description: 'অবশ্যই ক, খ, গ অথবা ঘ' },
+        },
+        required: ['number', 'correctLabel'],
+      },
+    },
   },
-  required: ['title', 'totalMarks', 'questionText'],
+  required: ['title', 'totalMarks', 'questionText', 'mcqAnswerKey'],
 };
 
 export async function regenerateSingleQuestion(rawBody: unknown) {
@@ -1516,14 +1555,24 @@ ${customInstructions ? `- নির্দেশনা: ${customInstructions}` : 
   };
 }
 
+function normalizeOptionLabel(raw: unknown): 'ক' | 'খ' | 'গ' | 'ঘ' | 'BLANK' | 'MULTIPLE' {
+  const s = String(raw || '').trim().toUpperCase();
+  if (s === 'A' || s === 'ক' || s === '(A)' || s === '(ক)' || s === '1') return 'ক';
+  if (s === 'B' || s === 'খ' || s === '(B)' || s === '(খ)' || s === '2') return 'খ';
+  if (s === 'C' || s === 'গ' || s === '(C)' || s === '(গ)' || s === '3') return 'গ';
+  if (s === 'D' || s === 'ঘ' || s === '(D)' || s === '(ঘ)' || s === '4') return 'ঘ';
+  if (s === 'MULTIPLE' || s === 'একাধিক') return 'MULTIPLE';
+  return 'BLANK';
+}
+
 export async function gradeStudentScript(rawBody: unknown) {
   const body = (rawBody && typeof rawBody === 'object' ? rawBody : {}) as Record<string, any>;
   const rawFiles = Array.isArray(body.files) ? body.files : [];
   if (rawFiles.length === 0) {
     throw new ServiceError(400, 'অনুগ্রহ করে শিক্ষার্থীর উত্তরপত্রের ছবি বা PDF আপলোড করুন।');
   }
-  if (rawFiles.length > 5) {
-    throw new ServiceError(400, 'একবারে সর্বোচ্চ ৫টি পাতা আপলোড করা যাবে।');
+  if (rawFiles.length > 30) {
+    throw new ServiceError(400, 'একবারে সর্বোচ্চ ৩০টি পাতা আপলোড বা স্ক্যান করা যাবে।');
   }
 
   const allowedMimeTypes = new Set(['application/pdf', 'image/jpeg', 'image/png', 'image/webp']);
@@ -1541,28 +1590,44 @@ export async function gradeStudentScript(rawBody: unknown) {
   }
 
   const subject = String(body.subject || '').trim();
-  const classLevel = String(body.classLevel || '৯ম-১০ম শ্রেণি (এসএসসি)').trim();
+  const classLevel = String(body.classLevel || '').trim();
   const questionContext = String(body.questionContext || '').trim();
   const selectedQuestionTitle = String(body.selectedQuestionTitle || '').trim();
   const totalMarksHint = Number(body.totalMarks || 0);
+  const providedAnswerKey: Array<{ number: number; correctLabel: string; question?: string }> =
+    Array.isArray(body.mcqAnswerKey)
+      ? body.mcqAnswerKey
+          .map((k: any, idx: number) => ({
+            number: Math.max(1, Math.round(Number(k?.number || idx + 1))),
+            correctLabel: normalizeOptionLabel(k?.correctLabel),
+            question: k?.question ? String(k.question) : undefined,
+          }))
+          .filter((k: any) => ['ক', 'খ', 'গ', 'ঘ'].includes(k.correctLabel))
+      : [];
 
-  const ai = getAiClient();
+  const ai = getAiClient(rawFiles.length > 8 ? 58000 : 30000);
   const systemInstruction = `তুমি বাংলাদেশের জাতীয় শিক্ষাক্রম ও পাঠ্যপুস্তক বোর্ড (NCTB) ও এসএসসি বোর্ড পরীক্ষার একজন অভিজ্ঞ পরীক্ষক (Head Examiner)।
 
 তোমার দায়িত্ব:
-১. আপলোড করা শিক্ষার্থীর হাতে লেখা বা PDF উত্তরপত্রটি (খাতা) মনোযোগ দিয়ে পড়া।
-২. ${questionContext ? 'নিচে নির্বাচিত একটি নির্দিষ্ট প্রশ্নপত্র দেওয়া আছে। অবশ্যই সেই প্রশ্নপত্রের প্রতিটি প্রশ্ন নম্বর, উপ-প্রশ্ন (ক, খ, গ, ঘ) ও বরাদ্দকৃত নম্বরের (maxMarks) সাথে শিক্ষার্থীর খাতার উত্তর মিলিয়ে মূল্যায়ন করবে।' : 'প্রতিটি প্রশ্নের উত্তর আলাদা আলাদা করে (questionLabel যেমন "১(ক)", "১(খ)" বা "প্রশ্ন ২") মূল্যায়ন করা, শিক্ষার্থী কী লিখেছে তার সংক্ষিপ্ত সারসংক্ষেপ দেওয়া এবং বোর্ডের রুব্রিক অনুযায়ী ন্যায্য নম্বর (awardedMarks / maxMarks) প্রদান করা।'}
-৩. শিক্ষার্থীর বানান, সূত্র প্রয়োগ, হিসাবের ভুল বা যুক্তির ঘাটতি থাকলে mistakes তালিকায় পরিষ্কারভাবে চিহ্নিত করা।
-৪. প্রতিটি প্রশ্নের জন্য সংক্ষিপ্ত ও নির্ভুল হ্যান্ড-নোট সমাধান (correctedAnswer: ১ লাইনে coreIdea, ২-৩ লাইনে ধাপে ধাপে explanation ও ২টি bulletPoints) দেবে। গণিত/বিজ্ঞানের সমাধানে প্রতিটি ধাপ নতুন লাইনে লিখবে।`;
+১. আপলোড/স্ক্যান করা শিক্ষার্থীর খাতার সব পাতা (কভার পেজ, লিখিত উত্তর ও বহুনির্বাচনী/OMR পাতা সহ) ক্রমানুসারে মনোযোগ দিয়ে পড়া।
+২. কভার পেজ বা প্রথম পাতায় লেখা শিক্ষার্থীর নাম (studentDetectedName), রোল নম্বর (detectedRoll — যেমন ১০১, 12 ইত্যাদি; শুধু রোল সংখ্যা/текস্ট দেবে), শ্রেণি (detectedClass — যেমন ৬ষ্ঠ, ৭ম, ৮ম, ৯ম, ১০ম; না থাকলে "") এবং বিষয় (subject) স্বয়ংক্রিয়ভাবে শনাক্ত করা।
+৩. ${questionContext ? 'নিচে নির্বাচিত প্রশ্নপত্র দেওয়া আছে। অবশ্যই সেই প্রশ্নপত্রের প্রতিটি প্রশ্ন নম্বর, উপ-প্রশ্ন (ক, খ, গ, ঘ) ও বরাদ্দকৃত নম্বরের (maxMarks) সাথে শিক্ষার্থীর লিখিত উত্তর মিলিয়ে মূল্যায়ন করবে।' : 'প্রতিটি লিখিত প্রশ্নের উত্তর আলাদা আলাদা করে (questionLabel যেমন "১(ক)", "১(খ)" বা "প্রশ্ন ২") বোর্ডের রুব্রিক অনুযায়ী ন্যায্য নম্বর (awardedMarks / maxMarks) দেবে।'} লিখিত/সৃজনশীল/সংক্ষিপ্ত প্রশ্নগুলো items অ্যারেতে রাখবে।
+৪. যদি খাতায় বহুনির্বাচনী (MCQ / OMR বৃত্ত ভরাট বা টিক দেওয়া উত্তর) থাকে, তবে প্রতিটি প্রশ্নের নম্বর ও শিক্ষার্থীর দেওয়া উত্তর (ক/খ/গ/ঘ/BLANK/MULTIPLE) এবং জানা থাকলে সঠিক উত্তর (expectedCorrectLabel) mcqAnswersDetected অ্যারেতে দেবে। (items-এ আলাদা করে MCQ নম্বর যোগ করবে না।)
+৫. প্রতিটি লিখিত প্রশ্নে ভুল থাকলে mistakes তালিকায় উল্লেখ করবে এবং correctedAnswer-এ সংক্ষিপ্ত ও নির্ভুল হ্যান্ড-নোট সমাধান দেবে।`;
 
-  const userPrompt = `শিক্ষার্থীর এই উত্তরপত্র (খাতা) বোর্ড পরীক্ষার নিয়ম অনুযায়ী মূল্যায়ন করো:
-- শ্রেণি: ${classLevel}
-${subject ? `- বিষয়: ${subject}` : '- বিষয়: খাতা পড়ে শনাক্ত করো'}
-${totalMarksHint > 0 ? `- পূর্ণমান: ${totalMarksHint}` : ''}
+  const keySummary =
+    providedAnswerKey.length > 0
+      ? `\nসংরক্ষিত MCQ উত্তরমালা: ${providedAnswerKey.map((k) => `${k.number}:${k.correctLabel}`).join(', ')}`
+      : '';
+
+  const userPrompt = `শিক্ষার্থীর এই উত্তরপত্রটি (মোট ${rawFiles.length}টি পাতা) কভার পেজ, লিখিত অংশ ও MCQ সহ একসাথে মূল্যায়ন করো:
+${classLevel ? `- নির্বাচিত শ্রেণি (প্রাথমিক): ${classLevel}` : '- শ্রেণি: কভার পেজ থেকে শনাক্ত করো'}
+${subject ? `- নির্বাচিত বিষয় (প্রাথমিক): ${subject}` : '- বিষয়: কভার পেজ বা খাতা পড়ে শনাক্ত করো'}
+${totalMarksHint > 0 ? `- পূর্ণমান ধারণা: ${totalMarksHint}` : ''}
 ${selectedQuestionTitle ? `- নির্বাচিত প্রশ্নপত্রের শিরোনাম: ${selectedQuestionTitle}` : ''}
-${questionContext ? `\n=== নির্বাচিত প্রশ্নপত্র ও উত্তর নির্দেশনা (এই প্রশ্ন অনুযায়ী খাতা মূল্যায়ন করো) ===\n${questionContext}\n=== প্রশ্নপত্রের শেষ ===` : ''}
+${questionContext ? `\n=== নির্বাচিত প্রশ্নপত্র ও উত্তর নির্দেশনা (এই প্রশ্ন অনুযায়ী খাতা মূল্যায়ন করো) ===\n${questionContext}\n=== প্রশ্নপত্রের শেষ ===` : ''}${keySummary}
 
-খাতায় শিক্ষার্থীর নাম থাকলে studentDetectedName-এ লিখবে (না থাকলে "শিক্ষার্থী")।`;
+কভার পেজ থেকে নাম, রোল নম্বর ও শ্রেণি পেলে অবশ্যই studentDetectedName, detectedRoll ও detectedClass-এ স্পষ্টভাবে লিখবে।`;
 
   const response = await generateWithFallback(
     ai,
@@ -1588,17 +1653,116 @@ ${questionContext ? `\n=== নির্বাচিত প্রশ্নপত�
     correctedAnswer: formatHandNoteObject(it.correctedAnswer),
   }));
 
-  const calcAwarded = items.reduce((s: number, i: any) => s + i.awardedMarks, 0);
-  const calcPossible = items.reduce((s: number, i: any) => s + i.maxMarks, 0);
+  // Deterministic + fallback MCQ evaluation if MCQ answers or key exist
+  const detectedMcqMap = new Map<number, { marked: string; expected: string }>();
+  for (const row of Array.isArray(parsed.mcqAnswersDetected) ? parsed.mcqAnswersDetected : []) {
+    const num = Math.round(Number(row?.number || 0));
+    if (num >= 1) {
+      const marked = normalizeOptionLabel(row?.markedLabel);
+      const expected = normalizeOptionLabel(row?.expectedCorrectLabel);
+      detectedMcqMap.set(num, {
+        marked,
+        expected: ['ক', 'খ', 'গ', 'ঘ'].includes(expected) ? expected : '',
+      });
+    }
+  }
+
+  let mcqEvaluation:
+    | {
+        hasMcq: boolean;
+        mcqTotal: number;
+        mcqCorrect: number;
+        mcqWrong: number;
+        mcqBlank: number;
+        mcqScore: number;
+        mcqItems: Array<{
+          number: number;
+          markedLabel: string;
+          correctLabel: string;
+          status: 'correct' | 'wrong' | 'blank' | 'multiple' | 'unverified';
+        }>;
+      }
+    | undefined;
+
+  if (detectedMcqMap.size > 0) {
+    const keyMap = new Map<number, string>();
+    for (const k of providedAnswerKey) {
+      keyMap.set(k.number, k.correctLabel);
+    }
+    const allNums = Array.from(new Set([...keyMap.keys(), ...detectedMcqMap.keys()])).sort(
+      (a, b) => a - b
+    );
+    let mcqCorrect = 0;
+    let mcqWrong = 0;
+    let mcqBlank = 0;
+
+    const mcqItems = allNums.slice(0, 100).map((num) => {
+      const detInfo = detectedMcqMap.get(num);
+      const marked = detInfo?.marked || 'BLANK';
+      const correctLabel = keyMap.get(num) || detInfo?.expected || '';
+      let status: 'correct' | 'wrong' | 'blank' | 'multiple' | 'unverified' = 'unverified';
+
+      if (marked === 'BLANK') {
+        mcqBlank++;
+        status = 'blank';
+      } else if (marked === 'MULTIPLE') {
+        mcqWrong++;
+        status = 'multiple';
+      } else if (correctLabel) {
+        if (marked === correctLabel) {
+          mcqCorrect++;
+          status = 'correct';
+        } else {
+          mcqWrong++;
+          status = 'wrong';
+        }
+      }
+
+      return {
+        number: num,
+        markedLabel: marked === 'BLANK' ? 'খালি' : marked === 'MULTIPLE' ? 'একাধিক' : marked,
+        correctLabel: correctLabel || '—',
+        status,
+      };
+    });
+
+    mcqEvaluation = {
+      hasMcq: true,
+      mcqTotal: mcqItems.length,
+      mcqCorrect,
+      mcqWrong,
+      mcqBlank,
+      mcqScore: mcqCorrect,
+      mcqItems,
+    };
+  }
+
+  const writtenAwarded = items.reduce((s: number, i: any) => s + i.awardedMarks, 0);
+  const writtenPossible = items.reduce((s: number, i: any) => s + i.maxMarks, 0);
+  const hasMcqInItems = items.some((i: any) => /mcq|বহুনির্বাচনী/i.test(i.questionLabel));
+
+  const combinedAwarded =
+    writtenAwarded + (mcqEvaluation && !hasMcqInItems ? mcqEvaluation.mcqScore : 0);
+  const combinedPossible =
+    writtenPossible + (mcqEvaluation && !hasMcqInItems ? mcqEvaluation.mcqTotal : 0);
 
   return {
-    studentDetectedName: String(parsed.studentDetectedName || 'শিক্ষার্থী'),
-    subject: String(parsed.subject || subject || 'সাধারণ বিষয়'),
-    totalAwarded: Number(parsed.totalAwarded ?? calcAwarded),
-    totalPossible: Number(parsed.totalPossible ?? (calcPossible || totalMarksHint || 10)),
+    studentDetectedName: String(parsed.studentDetectedName || 'শিক্ষার্থী').trim(),
+    detectedRoll: String(parsed.detectedRoll || '').trim(),
+    detectedClass: String(parsed.detectedClass || '').trim(),
+    subject: String(parsed.subject || subject || 'সাধারণ বিষয়').trim(),
+    totalAwarded:
+      combinedPossible > 0
+        ? combinedAwarded
+        : Number(parsed.totalAwarded ?? writtenAwarded),
+    totalPossible:
+      combinedPossible > 0
+        ? combinedPossible
+        : Number(parsed.totalPossible ?? (totalMarksHint || 10)),
     gradeSummary: cleanHandNoteText(parsed.gradeSummary || 'মূল্যায়ন সম্পন্ন'),
     overallFeedback: cleanHandNoteText(parsed.overallFeedback),
     items,
+    ...(mcqEvaluation ? { mcqEvaluation } : {}),
   };
 }
 
@@ -1608,8 +1772,8 @@ export async function extractQuestionPaper(rawBody: unknown) {
   if (rawFiles.length === 0) {
     throw new ServiceError(400, 'অনুগ্রহ করে প্রশ্নপত্রের ছবি বা PDF আপলোড করুন।');
   }
-  if (rawFiles.length > 5) {
-    throw new ServiceError(400, 'একবারে সর্বোচ্চ ৫টি পাতা আপলোড করা যাবে।');
+  if (rawFiles.length > 30) {
+    throw new ServiceError(400, 'একবারে সর্বোচ্চ ৩০টি পাতা আপলোড বা স্ক্যান করা যাবে।');
   }
 
   const allowedMimeTypes = new Set(['application/pdf', 'image/jpeg', 'image/png', 'image/webp']);
@@ -1629,16 +1793,18 @@ export async function extractQuestionPaper(rawBody: unknown) {
   const classLevel = String(body.classLevel || '').trim();
   const subject = String(body.subject || '').trim();
 
-  const ai = getAiClient();
-  const systemInstruction = `তুমি বাংলাদেশের NCTB ও এসএসসি বোর্ড পরীক্ষার প্রশ্নপত্র পাঠক ও সংকলক।
-আপলোডকৃত প্রশ্নপত্রের ছবি/PDF থেকে প্রতিটি প্রশ্ন, উদ্দীপক, উপ-প্রশ্ন (ক, খ, গ, ঘ), MCQ বিকল্প এবং প্রতিটি প্রশ্নের নির্ধারিত নম্বর হুবহু স্পষ্টভাবে টেক্সট আকারে বের করবে, যাতে পরবর্তীতে এই প্রশ্ন অনুযায়ী শিক্ষার্থীর খাতা মূল্যায়ন করা যায়।`;
+  const ai = getAiClient(rawFiles.length > 8 ? 58000 : 30000);
+  const systemInstruction = `তুমি বাংলাদেশের NCTB ও এসএসসি বোর্ড পরীক্ষার প্রশ্নপত্র পাঠক, সংকলক ও উত্তর সমাধানকারী বিশেষজ্ঞ।
+আপলোডকৃত প্রশ্নপত্রের ছবি/PDF থেকে প্রতিটি প্রশ্ন, উদ্দীপক, উপ-প্রশ্ন (ক, খ, গ, ঘ), MCQ বিকল্প এবং প্রতিটি প্রশ্নের নির্ধারিত নম্বর হুবহু স্পষ্টভাবে টেক্সট আকারে বের করবে।
+প্রশ্নপত্রে যদি কোনো বহুনির্বাচনী (MCQ) প্রশ্ন থাকে, তবে প্রতিটি MCQ প্রশ্ন ভালোভাবে সমাধান করে সঠিক উত্তরটি (ক, খ, গ অথবা ঘ — ইংরেজি A/B/C/D থাকলে A=ক, B=খ, C=গ, D=ঘ) mcqAnswerKey অ্যারেতে সাজিয়ে দেবে।`;
 
-  const userPrompt = `এই প্রশ্নপত্রটি পড়ে সব প্রশ্ন ও নম্বর বণ্টন বের করো:
+  const userPrompt = `এই প্রশ্নপত্রটি (${rawFiles.length}টি পাতা) পড়ে সব প্রশ্ন, নম্বর বণ্টন ও MCQ উত্তরমালা তৈরি করো:
 ${classLevel ? `- শ্রেণি: ${classLevel}` : ''}
 ${subject ? `- বিষয়: ${subject}` : ''}
 - title ফিল্ডে প্রশ্নপত্রের সংক্ষিপ্ত নাম লিখবে।
 - totalMarks ফিল্ডে প্রশ্নপত্রের মোট পূর্ণমান (পূর্ণসংখ্যা) লিখবে।
-- questionText ফিল্ডে ক্রমিক নম্বরসহ পুরো প্রশ্নপত্রটি স্পষ্ট ও গুছিয়ে লিখবে (প্রয়োজনে গণিত/বিজ্ঞানের সমীকরণ ও নম্বর উল্লেখ করবে)।`;
+- questionText ফিল্ডে ক্রমিক নম্বরসহ পুরো প্রশ্নপত্রটি স্পষ্ট ও গুছিয়ে লিখবে।
+- mcqAnswerKey ফিল্ডে প্রশ্নপত্রে থাকা সকল MCQ-এর সঠিক উত্তর (number, question, correctLabel: ক/খ/গ/ঘ) অটো-সমাধান করে দেবে (MCQ না থাকলে [])।`;
 
   const response = await generateWithFallback(
     ai,
@@ -1654,10 +1820,22 @@ ${subject ? `- বিষয়: ${subject}` : ''}
   }
 
   const parsed = parseJsonSafe(rawText);
+  const mcqAnswerKey = (Array.isArray(parsed.mcqAnswerKey) ? parsed.mcqAnswerKey : [])
+    .slice(0, 100)
+    .map((m: any, idx: number) => {
+      const lbl = normalizeOptionLabel(m?.correctLabel);
+      return {
+        number: Math.max(1, Math.round(Number(m?.number || idx + 1))),
+        question: m?.question ? cleanHandNoteText(m.question).slice(0, 220) : undefined,
+        correctLabel: (['ক', 'খ', 'গ', 'ঘ'].includes(lbl) ? lbl : 'ক') as 'ক' | 'খ' | 'গ' | 'ঘ',
+      };
+    });
+
   return {
     title: String(parsed.title || `${subject || 'বিষয়'} - আপলোডকৃত প্রশ্নপত্র`).trim().slice(0, 200),
     totalMarks: Math.max(1, Math.min(500, Number(parsed.totalMarks || 20))),
     questionText: cleanHandNoteText(parsed.questionText).slice(0, 29000),
+    mcqAnswerKey,
   };
 }
 

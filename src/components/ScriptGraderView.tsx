@@ -4,6 +4,7 @@ import {
   Archive,
   Award,
   BookOpen,
+  Camera,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -12,7 +13,9 @@ import {
   FileText,
   FolderPlus,
   Image as ImageIcon,
+  ListChecks,
   Loader2,
+  Plus,
   Save,
   Search,
   Sparkles,
@@ -36,11 +39,14 @@ import type {
   GeneratedQuestionPaper,
   GradedScriptRecord,
   GradingQuestionSet,
+  McqAnswerKeyItem,
   ScriptGradingResult,
+  ScriptMcqEvaluation,
   UploadedFilePayload,
 } from '../types/question';
 import { formatBnDate, toBnDigits } from '../utils/bengali';
 import { HandNoteCard } from './HandNoteCard';
+import { MultiPageScannerModal } from './MultiPageScannerModal';
 import { RichMathText } from './RichMathText';
 
 interface ScriptGraderViewProps {
@@ -54,7 +60,8 @@ interface ScriptGraderViewProps {
 
 type GraderSubTab = 'grade' | 'questions' | 'archive';
 
-const MAX_FILES = 5;
+const MAX_FILES = 30;
+const TARGET_VERCEL_SAFE_BYTES = 3.7 * 1024 * 1024;
 
 function readFileAsBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -68,26 +75,17 @@ function readFileAsBase64(file: File): Promise<string> {
   });
 }
 
-async function optimizeImageIfLarge(
-  file: File,
-  mime: string
-): Promise<{ dataBase64: string; mimeType: string }> {
-  const rawBase64 = await readFileAsBase64(file);
-  if (!mime.startsWith('image/')) {
-    return { dataBase64: rawBase64, mimeType: mime };
-  }
+function compressDataUrl(
+  srcDataUrl: string,
+  maxDim: number,
+  quality: number
+): Promise<{ dataBase64: string; mimeType: string } | null> {
   return new Promise((resolve) => {
     const img = new Image();
     img.onload = () => {
       try {
-        const maxDim = 1400;
         let { width, height } = img;
-        const needsResize = width > maxDim || height > maxDim;
-        if (!needsResize && file.size <= 220 * 1024 && mime === 'image/jpeg') {
-          resolve({ dataBase64: rawBase64, mimeType: mime });
-          return;
-        }
-        if (needsResize) {
+        if (width > maxDim || height > maxDim) {
           const scale = Math.min(maxDim / width, maxDim / height);
           width = Math.round(width * scale);
           height = Math.round(height * scale);
@@ -97,26 +95,89 @@ async function optimizeImageIfLarge(
         canvas.height = height;
         const ctx = canvas.getContext('2d');
         if (!ctx) {
-          resolve({ dataBase64: rawBase64, mimeType: mime });
+          resolve(null);
           return;
         }
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(0, 0, width, height);
         ctx.drawImage(img, 0, 0, width, height);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.78);
+        const dataUrl = canvas.toDataURL('image/jpeg', quality);
         const compressed = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
-        if (needsResize || compressed.length < rawBase64.length) {
-          resolve({ dataBase64: compressed, mimeType: 'image/jpeg' });
-        } else {
-          resolve({ dataBase64: rawBase64, mimeType: mime });
-        }
+        resolve({ dataBase64: compressed, mimeType: 'image/jpeg' });
       } catch {
-        resolve({ dataBase64: rawBase64, mimeType: mime });
+        resolve(null);
       }
     };
-    img.onerror = () => resolve({ dataBase64: rawBase64, mimeType: mime });
-    img.src = `data:${mime};base64,${rawBase64}`;
+    img.onerror = () => resolve(null);
+    img.src = srcDataUrl;
   });
+}
+
+async function optimizeImageIfLarge(
+  file: File,
+  mime: string,
+  maxDim = 1150,
+  quality = 0.72
+): Promise<{ dataBase64: string; mimeType: string }> {
+  const rawBase64 = await readFileAsBase64(file);
+  if (!mime.startsWith('image/')) {
+    return { dataBase64: rawBase64, mimeType: mime };
+  }
+  const compressed = await compressDataUrl(`data:${mime};base64,${rawBase64}`, maxDim, quality);
+  if (compressed && (compressed.dataBase64.length < rawBase64.length || file.size > 180 * 1024)) {
+    return compressed;
+  }
+  return { dataBase64: rawBase64, mimeType: mime };
+}
+
+async function prepareFilesForUpload(
+  items: UploadedFilePayload[]
+): Promise<UploadedFilePayload[]> {
+  const estimateSize = (arr: UploadedFilePayload[]) =>
+    arr.reduce((sum, f) => sum + f.dataBase64.length + 120, 0);
+
+  if (estimateSize(items) <= TARGET_VERCEL_SAFE_BYTES && items.length <= 12) {
+    return items;
+  }
+
+  const targetMaxDim = items.length > 18 ? 920 : 1020;
+  const targetQuality = items.length > 18 ? 0.62 : 0.68;
+
+  const firstPass = await Promise.all(
+    items.map(async (f) => {
+      if (!f.mimeType.startsWith('image/')) return f;
+      const out = await compressDataUrl(
+        `data:${f.mimeType};base64,${f.dataBase64}`,
+        targetMaxDim,
+        targetQuality
+      );
+      if (!out || out.dataBase64.length >= f.dataBase64.length) return f;
+      return {
+        ...f,
+        mimeType: out.mimeType,
+        dataBase64: out.dataBase64,
+        previewUrl: `data:${out.mimeType};base64,${out.dataBase64}`,
+      };
+    })
+  );
+
+  if (estimateSize(firstPass) <= TARGET_VERCEL_SAFE_BYTES) {
+    return firstPass;
+  }
+
+  return Promise.all(
+    firstPass.map(async (f) => {
+      if (!f.mimeType.startsWith('image/')) return f;
+      const out = await compressDataUrl(`data:${f.mimeType};base64,${f.dataBase64}`, 820, 0.56);
+      if (!out || out.dataBase64.length >= f.dataBase64.length) return f;
+      return {
+        ...f,
+        mimeType: out.mimeType,
+        dataBase64: out.dataBase64,
+        previewUrl: `data:${out.mimeType};base64,${out.dataBase64}`,
+      };
+    })
+  );
 }
 
 async function parseFilesList(
@@ -151,9 +212,13 @@ async function parseFilesList(
     valid.push({ file: f, mime });
   }
 
+  const totalCount = existingCount + valid.length;
+  const maxDim = totalCount > 10 ? 1050 : 1200;
+  const quality = totalCount > 10 ? 0.68 : 0.74;
+
   const added = await Promise.all(
     valid.map(async ({ file, mime }) => {
-      const opt = await optimizeImageIfLarge(file, mime);
+      const opt = await optimizeImageIfLarge(file, mime, maxDim, quality);
       return {
         name: file.name,
         mimeType: opt.mimeType,
@@ -166,6 +231,60 @@ async function parseFilesList(
     })
   );
   return { added, error: errMsg };
+}
+
+function matchClassLevel(detected: string | undefined, fallback: string): string {
+  const s = String(detected || '').toLowerCase().trim();
+  if (!s) return fallback;
+  if (s.includes('৬') || s.includes('6') || s.includes('ষষ্ঠ')) return '৬ষ্ঠ শ্রেণি';
+  if (s.includes('৭') || s.includes('7') || s.includes('সপ্তম')) return '৭ম শ্রেণি';
+  if (s.includes('৮') || s.includes('8') || s.includes('অষ্টম')) return '৮ম শ্রেণি';
+  if (
+    s.includes('৯') ||
+    s.includes('১০') ||
+    s.includes('9') ||
+    s.includes('10') ||
+    s.includes('নবম') ||
+    s.includes('দশম') ||
+    s.includes('ssc') ||
+    s.includes('এসএসসি')
+  ) {
+    return '৯ম-১০ম শ্রেণি (এসএসসি)';
+  }
+  const exact = CLASS_LEVELS.find((c) => c === detected);
+  return exact || fallback;
+}
+
+function matchSubjectPreset(detected: string | undefined, fallback: string): string {
+  const s = String(detected || '').toLowerCase().trim();
+  if (!s || s === 'সাধারণ বিষয়') return fallback;
+  const exact = SUBJECT_PRESETS.find((p) => p.name.toLowerCase() === s);
+  if (exact) return exact.name;
+
+  const partial = SUBJECT_PRESETS.find(
+    (p) => s.includes(p.name.toLowerCase()) || p.name.toLowerCase().includes(s)
+  );
+  if (partial) return partial.name;
+
+  if (s.includes('math') || s.includes('গণিত')) {
+    return s.includes('উচ্চতর') || s.includes('higher') ? 'উচ্চতর গণিত' : 'সাধারণ গণিত';
+  }
+  if (s.includes('english') || s.includes('ইংরেজি')) {
+    return s.includes('2') || s.includes('২য়') || s.includes('দ্বিতীয়')
+      ? 'ইংরেজি ২য় পত্র'
+      : 'ইংরেজি ১ম পত্র';
+  }
+  if (s.includes('bangla') || s.includes('বাংলা')) {
+    return s.includes('2') || s.includes('২য়') || s.includes('দ্বিতীয়')
+      ? 'বাংলা ২য় পত্র'
+      : 'বাংলা ১ম পত্র';
+  }
+  if (s.includes('physics') || s.includes('পদার্থ')) return 'পদার্থবিজ্ঞান';
+  if (s.includes('chemistry') || s.includes('রসায়ন')) return 'রসায়ন';
+  if (s.includes('biology') || s.includes('জীব')) return 'জীববিজ্ঞান';
+  if (s.includes('ict') || s.includes('তথ্য')) return 'তথ্য ও যোগাযোগ প্রযুক্তি (ICT)';
+  if (s.includes('science') || s.includes('বিজ্ঞান')) return 'সাধারণ বিজ্ঞান';
+  return fallback;
 }
 
 function formatGeneratedPaperForGrading(paper: GeneratedQuestionPaper): string {
@@ -232,6 +351,7 @@ export const ScriptGraderView: React.FC<ScriptGraderViewProps> = ({
   const questionInputRef = useRef<HTMLInputElement | null>(null);
 
   const [subTab, setSubTab] = useState<GraderSubTab>('grade');
+  const [scannerTarget, setScannerTarget] = useState<'script' | 'question' | null>(null);
 
   // Cloud-synced grading question sets & graded scripts
   const [savedQuestions, setSavedQuestions] = useState<GradingQuestionSet[]>([]);
@@ -253,8 +373,10 @@ export const ScriptGraderView: React.FC<ScriptGraderViewProps> = ({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ScriptGradingResult | null>(null);
+  const [autoDetectedInfo, setAutoDetectedInfo] = useState<string | null>(null);
   const [savedScriptId, setSavedScriptId] = useState<string | null>(null);
   const [savingScript, setSavingScript] = useState(false);
+  const [editingLiveMeta, setEditingLiveMeta] = useState(false);
 
   // Question Upload & Save state
   const [qFiles, setQFiles] = useState<UploadedFilePayload[]>([]);
@@ -263,6 +385,7 @@ export const ScriptGraderView: React.FC<ScriptGraderViewProps> = ({
   const [qTitle, setQTitle] = useState('');
   const [qTotalMarks, setQTotalMarks] = useState<number>(20);
   const [qText, setQText] = useState('');
+  const [qMcqKey, setQMcqKey] = useState<McqAnswerKeyItem[]>([]);
   const [extractingQ, setExtractingQ] = useState(false);
   const [savingQ, setSavingQ] = useState(false);
   const [qError, setQError] = useState<string | null>(null);
@@ -330,6 +453,7 @@ export const ScriptGraderView: React.FC<ScriptGraderViewProps> = ({
           title: found.title,
           totalMarks: found.totalMarks,
           text: found.questionText,
+          mcqAnswerKey: found.mcqAnswerKey || [],
           classLevel: found.classLevel,
           subject: found.subject,
           sourceLabel: 'আপলোডকৃত প্রশ্ন',
@@ -340,11 +464,17 @@ export const ScriptGraderView: React.FC<ScriptGraderViewProps> = ({
       const id = selectedQuestionKey.slice(3);
       const found = savedPapers.find((p) => p.id === id);
       if (found) {
+        const paperMcqKey: McqAnswerKeyItem[] = (found.mcqQuestions || []).map((m) => ({
+          number: m.number,
+          question: m.question,
+          correctLabel: m.correctLabel,
+        }));
         return {
           id: found.id,
           title: `${found.examTitle} (${found.chapter})`,
           totalMarks: found.totalMarks || 20,
           text: formatGeneratedPaperForGrading(found),
+          mcqAnswerKey: paperMcqKey,
           classLevel: found.classLevel,
           subject: found.subject,
           sourceLabel: 'তৈরি করা প্রশ্ন সেট',
@@ -371,13 +501,14 @@ export const ScriptGraderView: React.FC<ScriptGraderViewProps> = ({
     }
   };
 
-  // Question Paper Extraction (from uploaded image/PDF)
-  const handleExtractQuestion = async () => {
+  // Question Paper Extraction (from uploaded or scanned images/PDF)
+  const handleExtractQuestion = async (overrideFiles?: UploadedFilePayload[]) => {
     if (accessRestriction) {
       setQError(accessRestriction.reason);
       return;
     }
-    if (qFiles.length === 0) {
+    const targetFiles = overrideFiles || qFiles;
+    if (targetFiles.length === 0) {
       setQError('প্রথমে প্রশ্নপত্রের ছবি বা PDF নির্বাচন করুন।');
       return;
     }
@@ -385,11 +516,12 @@ export const ScriptGraderView: React.FC<ScriptGraderViewProps> = ({
     setExtractingQ(true);
     setQError(null);
     try {
+      const prepared = await prepareFilesForUpload(targetFiles);
       const res = await fetch('/api/questions/extract-question', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          files: qFiles.map((f) => ({
+          files: prepared.map((f) => ({
             name: f.name,
             mimeType: f.mimeType,
             dataBase64: f.dataBase64,
@@ -422,6 +554,23 @@ export const ScriptGraderView: React.FC<ScriptGraderViewProps> = ({
         setQTotalMarks(Math.max(1, Math.min(500, Number(data.totalMarks))));
       }
       setQText(String(data.questionText));
+
+      if (Array.isArray(data.mcqAnswerKey) && data.mcqAnswerKey.length > 0) {
+        setQMcqKey(
+          data.mcqAnswerKey.map((m: any, idx: number) => ({
+            number: Number(m?.number || idx + 1),
+            question: m?.question ? String(m.question) : '',
+            correctLabel: (['ক', 'খ', 'গ', 'ঘ'].includes(m?.correctLabel)
+              ? m.correctLabel
+              : 'ক') as 'ক' | 'খ' | 'গ' | 'ঘ',
+          }))
+        );
+        setDataNotice(
+          `প্রশ্নপত্র থেকে ${toBnDigits(data.mcqAnswerKey.length)}টি MCQ উত্তর স্বয়ংক্রিয়ভাবে শনাক্ত ও সমাধান করা হয়েছে। সেভ করলে অটো সংরক্ষিত হবে।`
+        );
+      } else {
+        setQMcqKey([]);
+      }
     } catch (err) {
       setQError(err instanceof Error ? err.message : 'প্রশ্নপত্র পড়তে সমস্যা হয়েছে।');
     } finally {
@@ -451,6 +600,7 @@ export const ScriptGraderView: React.FC<ScriptGraderViewProps> = ({
         subject: qSubject,
         totalMarks: Math.max(1, Math.min(500, Number(qTotalMarks || 20))),
         questionText: trimmedText,
+        ...(qMcqKey.length > 0 ? { mcqAnswerKey: qMcqKey } : {}),
         sourceType: qFiles.length > 0 ? 'uploaded' : 'text',
         fileCount: qFiles.length,
         createdAt: new Date().toISOString(),
@@ -460,7 +610,14 @@ export const ScriptGraderView: React.FC<ScriptGraderViewProps> = ({
       setQFiles([]);
       setQTitle('');
       setQText('');
-      setDataNotice(`"${saved.title}" (${saved.classLevel} · ${saved.subject}) সেভ করা হয়েছে।`);
+      setQMcqKey([]);
+      setDataNotice(
+        `"${saved.title}" (${saved.classLevel} · ${saved.subject}${
+          saved.mcqAnswerKey && saved.mcqAnswerKey.length > 0
+            ? ` · ${toBnDigits(saved.mcqAnswerKey.length)}টি MCQ উত্তরসহ`
+            : ''
+        }) সেভ করা হয়েছে।`
+      );
       if (useRightAway) {
         setClassLevel(saved.classLevel);
         setSubject(saved.subject);
@@ -504,18 +661,19 @@ export const ScriptGraderView: React.FC<ScriptGraderViewProps> = ({
   const persistGradedResult = async (
     gradingResult: ScriptGradingResult,
     rollValue: string,
-    nameValue: string
+    nameValue: string,
+    targetClass: string,
+    targetSubject: string
   ) => {
     if (!user) return null;
-    const finalRoll = rollValue.trim();
-    if (!finalRoll) return null;
+    const finalRoll = rollValue.trim() || 'রোল শনাক্ত হয়নি';
 
     setSavingScript(true);
     try {
       const record: GradedScriptRecord = {
         id: `gs-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
-        classLevel,
-        subject,
+        classLevel: targetClass,
+        subject: targetSubject,
         studentRoll: finalRoll,
         studentName: nameValue.trim() || gradingResult.studentDetectedName || 'শিক্ষার্থী',
         questionId: selectedQuestionInfo?.id || '',
@@ -525,6 +683,7 @@ export const ScriptGraderView: React.FC<ScriptGraderViewProps> = ({
         gradeSummary: gradingResult.gradeSummary,
         overallFeedback: gradingResult.overallFeedback,
         items: gradingResult.items,
+        ...(gradingResult.mcqEvaluation ? { mcqEvaluation: gradingResult.mcqEvaluation } : {}),
         createdAt: new Date().toISOString(),
       };
       const saved = await saveGradedScript(user, record);
@@ -540,25 +699,23 @@ export const ScriptGraderView: React.FC<ScriptGraderViewProps> = ({
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const runScriptGrading = async (overrideFiles?: UploadedFilePayload[]) => {
     if (accessRestriction) {
       setError(accessRestriction.reason);
       return;
     }
-    if (files.length === 0) {
-      setError('প্রথমে শিক্ষার্থীর হাতে লেখা খাতার ছবি বা PDF আপলোড করুন।');
-      return;
-    }
-    if (!studentRoll.trim()) {
-      setError('খাতা শ্রেণি ও বিষয় অনুযায়ী সেভ করার জন্য অনুগ্রহ করে শিক্ষার্থীর রোল নম্বর লিখুন।');
+    const targetFiles = overrideFiles || files;
+    if (targetFiles.length === 0) {
+      setError('প্রথমে শিক্ষার্থীর খাতার ছবি, PDF আপলোড করুন অথবা ক্যামেরায় স্ক্যান করুন।');
       return;
     }
 
     setLoading(true);
     setError(null);
     setResult(null);
+    setAutoDetectedInfo(null);
     setSavedScriptId(null);
+    setEditingLiveMeta(false);
 
     const combinedContext = [
       selectedQuestionInfo ? selectedQuestionInfo.text : '',
@@ -568,11 +725,13 @@ export const ScriptGraderView: React.FC<ScriptGraderViewProps> = ({
       .join('\n\n');
 
     try {
+      const preparedFiles = await prepareFilesForUpload(targetFiles);
+
       const res = await fetch('/api/questions/grade-script', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          files: files.map((f) => ({
+          files: preparedFiles.map((f) => ({
             name: f.name,
             mimeType: f.mimeType,
             dataBase64: f.dataBase64,
@@ -582,6 +741,7 @@ export const ScriptGraderView: React.FC<ScriptGraderViewProps> = ({
           totalMarks,
           selectedQuestionTitle: selectedQuestionInfo?.title || '',
           questionContext: combinedContext,
+          mcqAnswerKey: selectedQuestionInfo?.mcqAnswerKey || [],
         }),
       });
       const rawText = await res.text();
@@ -605,13 +765,69 @@ export const ScriptGraderView: React.FC<ScriptGraderViewProps> = ({
       }
 
       const graded = data as ScriptGradingResult;
+
+      const detectedClassMatched = matchClassLevel(graded.detectedClass, classLevel);
+      const detectedSubjectMatched = matchSubjectPreset(graded.subject, subject);
+      const resolvedRoll = studentRoll.trim() || String(graded.detectedRoll || '').trim();
+      const resolvedName =
+        studentName.trim() ||
+        (graded.studentDetectedName && graded.studentDetectedName !== 'শিক্ষার্থী'
+          ? graded.studentDetectedName
+          : '');
+
+      if (resolvedRoll) setStudentRoll(resolvedRoll);
+      if (resolvedName) setStudentName(resolvedName);
+      if (graded.detectedClass) setClassLevel(detectedClassMatched);
+      if (graded.subject && graded.subject !== 'সাধারণ বিষয়') setSubject(detectedSubjectMatched);
+
+      const detectedParts: string[] = [];
+      if (resolvedName) detectedParts.push(`নাম: ${resolvedName}`);
+      if (resolvedRoll) detectedParts.push(`রোল: ${toBnDigits(resolvedRoll)}`);
+      if (graded.detectedClass) detectedParts.push(`শ্রেণি: ${detectedClassMatched}`);
+      if (graded.subject) detectedParts.push(`বিষয়: ${detectedSubjectMatched}`);
+      if (detectedParts.length > 0) {
+        setAutoDetectedInfo(`কভার পেজ থেকে অটো-শনাক্ত — ${detectedParts.join(' · ')}`);
+      }
+
       setResult(graded);
-      await persistGradedResult(graded, studentRoll, studentName);
+      await persistGradedResult(
+        graded,
+        resolvedRoll || 'রোল শনাক্ত হয়নি',
+        resolvedName || graded.studentDetectedName || 'শিক্ষার্থী',
+        detectedClassMatched,
+        detectedSubjectMatched
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'খাতা মূল্যায়নে সমস্যা হয়েছে।');
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await runScriptGrading();
+  };
+
+  const handleUpdateLiveMeta = async () => {
+    if (!user || !savedScriptId) return;
+    const finalRoll = studentRoll.trim() || 'রোল শনাক্ত হয়নি';
+    const finalName = studentName.trim() || result?.studentDetectedName || 'শিক্ষার্থী';
+    await updateGradedScriptMeta(user, savedScriptId, {
+      classLevel,
+      subject,
+      studentRoll: finalRoll,
+      studentName: finalName,
+    });
+    setGradedScripts((prev) =>
+      prev.map((s) =>
+        s.id === savedScriptId
+          ? { ...s, classLevel, subject, studentRoll: finalRoll, studentName: finalName }
+          : s
+      )
+    );
+    setEditingLiveMeta(false);
+    setDataNotice(`রোল ${toBnDigits(finalRoll)} (${finalName}) তথ্য আপডেট করা হয়েছে।`);
   };
 
   const filteredSavedQuestions = useMemo(() => {
@@ -796,26 +1012,26 @@ export const ScriptGraderView: React.FC<ScriptGraderViewProps> = ({
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  শিক্ষার্থীর রোল নম্বর <span className="text-red-500">*</span>
+                  শিক্ষার্থীর রোল <span className="text-[10px] font-normal text-slate-500">(অটো আসবে)</span>
                 </label>
                 <input
                   type="text"
                   value={studentRoll}
                   onChange={(e) => setStudentRoll(e.target.value)}
-                  placeholder="যেমন: ১০১ বা 12"
+                  placeholder="খালি রাখলে কভার পেজ থেকে নেবে"
                   className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-mono-num text-slate-900 focus:border-emerald-600 focus:outline-none"
                 />
               </div>
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  শিক্ষার্থীর নাম (ঐচ্ছিক)
+                  শিক্ষার্থীর নাম <span className="text-[10px] font-normal text-slate-500">(অটো আসবে)</span>
                 </label>
                 <input
                   type="text"
                   value={studentName}
                   onChange={(e) => setStudentName(e.target.value)}
-                  placeholder="খাতা থেকে শনাক্ত হবে"
+                  placeholder="কভার পেজ থেকে শনাক্ত হবে"
                   className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs text-slate-900 focus:border-emerald-600 focus:outline-none"
                 />
               </div>
@@ -868,7 +1084,11 @@ export const ScriptGraderView: React.FC<ScriptGraderViewProps> = ({
                   <optgroup label="আপলোডকৃত ও সেভ করা প্রশ্নসমূহ">
                     {matchingUploadedQuestions.map((q) => (
                       <option key={q.id} value={`gq:${q.id}`}>
-                        {q.title} ({q.classLevel} · {q.subject} · পূর্ণমান {toBnDigits(q.totalMarks)})
+                        {q.title} ({q.classLevel} · {q.subject} · পূর্ণমান {toBnDigits(q.totalMarks)}
+                        {q.mcqAnswerKey && q.mcqAnswerKey.length > 0
+                          ? ` · ${toBnDigits(q.mcqAnswerKey.length)}টি MCQ`
+                          : ''}
+                        )
                       </option>
                     ))}
                   </optgroup>
@@ -889,6 +1109,11 @@ export const ScriptGraderView: React.FC<ScriptGraderViewProps> = ({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-semibold text-emerald-900">
                       নির্বাচিত: {selectedQuestionInfo.title} ({selectedQuestionInfo.sourceLabel})
+                      {selectedQuestionInfo.mcqAnswerKey.length > 0 && (
+                        <span className="ml-2 inline-flex items-center gap-1 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">
+                          MCQ উত্তর: {toBnDigits(selectedQuestionInfo.mcqAnswerKey.length)}টি সংযুক্ত
+                        </span>
+                      )}
                     </span>
                     <button
                       type="button"
@@ -916,13 +1141,13 @@ export const ScriptGraderView: React.FC<ScriptGraderViewProps> = ({
                 </div>
               ) : (
                 <p className="text-[11px] text-slate-600">
-                  টিপস: ওপরের <strong>"+ নতুন প্রশ্ন আপলোড করুন"</strong> বাটনে গিয়ে প্রশ্নপত্রের ছবি/PDF আপলোড করে সেভ রাখলে প্রতিবার খাতা স্ক্যানের সময় সেটি সিলেক্ট করে নির্ভুলভাবে খাতা মূল্যায়ন করা যাবে।
+                  টিপস: ওপরের <strong>"+ নতুন প্রশ্ন আপলোড করুন"</strong> বাটনে গিয়ে প্রশ্নপত্র আপলোড করলে লিখিত ও MCQ উত্তর অটো সেভ হয়ে যাবে। এরপর খাতা স্ক্যান করলে কভার পেজ থেকে নাম, রোল ও শ্রেণি অটো চলে আসবে।
                 </p>
               )}
             </div>
 
-            {/* Script Upload Dropzone */}
-            <div>
+            {/* Script Upload + 30-page Live Camera Scanner */}
+            <div className="space-y-2.5">
               <input
                 ref={scriptInputRef}
                 type="file"
@@ -938,50 +1163,86 @@ export const ScriptGraderView: React.FC<ScriptGraderViewProps> = ({
                 }}
                 className="hidden"
               />
-              <div
-                onClick={() => scriptInputRef.current?.click()}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    scriptInputRef.current?.click();
-                  }
-                }}
-                className="rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 hover:border-emerald-500 hover:bg-emerald-50/30 p-5 text-center cursor-pointer transition-colors"
-              >
-                <Upload className="w-6 h-6 text-emerald-700 mx-auto mb-1.5" />
-                <p className="text-xs font-semibold text-slate-800">শিক্ষার্থীর হাতে লেখা খাতার ছবি বা PDF নির্বাচন করুন</p>
-                <p className="text-[11px] text-slate-500 mt-0.5">সর্বোচ্চ ৫টি পৃষ্ঠা (JPG, PNG, PDF)</p>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div
+                  onClick={() => scriptInputRef.current?.click()}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      scriptInputRef.current?.click();
+                    }
+                  }}
+                  className="rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 hover:border-emerald-500 hover:bg-emerald-50/30 p-4 text-center cursor-pointer transition-colors"
+                >
+                  <Upload className="w-6 h-6 text-emerald-700 mx-auto mb-1.5" />
+                  <p className="text-xs font-semibold text-slate-800">
+                    খাতার ছবি বা PDF আপলোড করুন
+                  </p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    একসাথে সর্বোচ্চ {toBnDigits(MAX_FILES)}টি পাতা (কভার পেজ ও MCQ সহ)
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setScannerTarget('script')}
+                  disabled={files.length >= MAX_FILES}
+                  className="rounded-xl border-2 border-emerald-500 bg-emerald-50/70 hover:bg-emerald-100/70 disabled:opacity-50 p-4 text-center cursor-pointer transition-colors flex flex-col items-center justify-center"
+                >
+                  <Camera className="w-6 h-6 text-emerald-700 mb-1.5" />
+                  <p className="text-xs font-bold text-emerald-950">
+                    ক্যামেরায় সরাসরি স্ক্যান করে মূল্যায়ন করুন
+                  </p>
+                  <p className="text-[11px] text-emerald-800 mt-0.5">
+                    একসাথে {toBnDigits(MAX_FILES)} পাতা পর্যন্ত স্ক্যান · কভার পেজ অটো পড়বে
+                  </p>
+                </button>
               </div>
             </div>
 
             {files.length > 0 && (
-              <div className="space-y-1.5">
-                {files.map((f, idx) => (
-                  <div
-                    key={`${f.name}-${idx}`}
-                    className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs"
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-slate-700">
+                    যুক্ত করা পাতা ({toBnDigits(files.length)} / {toBnDigits(MAX_FILES)})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setFiles([])}
+                    className="text-[11px] font-medium text-red-600 hover:underline cursor-pointer"
                   >
-                    <div className="flex items-center gap-2 min-w-0">
-                      {f.previewUrl ? (
-                        <img src={f.previewUrl} alt="" className="w-7 h-7 rounded object-cover shrink-0" />
-                      ) : f.mimeType === 'application/pdf' ? (
-                        <FileText className="w-4 h-4 text-red-600 shrink-0" />
-                      ) : (
-                        <ImageIcon className="w-4 h-4 text-emerald-600 shrink-0" />
-                      )}
-                      <span className="truncate font-medium text-slate-800">{f.name}</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setFiles((prev) => prev.filter((_, i) => i !== idx))}
-                      className="text-slate-400 hover:text-red-600 cursor-pointer"
+                    সবগুলো মুছুন
+                  </button>
+                </div>
+                <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 max-h-48 overflow-y-auto pr-1">
+                  {files.map((f, idx) => (
+                    <div
+                      key={`${f.name}-${idx}`}
+                      className="relative rounded-lg border border-slate-200 bg-slate-50 p-1.5 text-[11px]"
                     >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                ))}
+                      {f.previewUrl ? (
+                        <img src={f.previewUrl} alt="" className="w-full h-14 rounded object-cover" />
+                      ) : (
+                        <div className="w-full h-14 rounded bg-red-50 flex items-center justify-center">
+                          <FileText className="w-5 h-5 text-red-600" />
+                        </div>
+                      )}
+                      <p className="truncate font-medium text-slate-700 mt-1">
+                        পাতা {toBnDigits(idx + 1)}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setFiles((prev) => prev.filter((_, i) => i !== idx))}
+                        className="absolute -top-1.5 -right-1.5 rounded-full bg-white border border-slate-300 p-0.5 text-slate-500 hover:text-red-600 cursor-pointer shadow-xs"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
 
@@ -1012,12 +1273,12 @@ export const ScriptGraderView: React.FC<ScriptGraderViewProps> = ({
               {loading ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>AI নির্বাচিত প্রশ্ন অনুযায়ী খাতা মূল্যায়ন করছে...</span>
+                  <span>AI কভার পেজ, লিখিত উত্তর ও MCQ একসাথে মূল্যায়ন করছে...</span>
                 </>
               ) : (
                 <>
                   <Sparkles className="w-4 h-4" />
-                  <span>খাতা মূল্যায়ন ও সেভ করুন</span>
+                  <span>খাতা মূল্যায়ন ও অটো সেভ করুন ({toBnDigits(files.length)} পাতা)</span>
                 </>
               )}
             </button>
@@ -1026,6 +1287,72 @@ export const ScriptGraderView: React.FC<ScriptGraderViewProps> = ({
           {/* Latest Grading Result */}
           {result && (
             <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4 shadow-xs">
+              {autoDetectedInfo && (
+                <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-900 flex items-center justify-between gap-2 flex-wrap">
+                  <span>{autoDetectedInfo}</span>
+                  <button
+                    type="button"
+                    onClick={() => setEditingLiveMeta((v) => !v)}
+                    className="inline-flex items-center gap-1 rounded border border-emerald-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-emerald-800 cursor-pointer"
+                  >
+                    <Edit3 className="w-3 h-3" />
+                    <span>{editingLiveMeta ? 'বন্ধ করুন' : 'রোল/তথ্য সংশোধন'}</span>
+                  </button>
+                </div>
+              )}
+
+              {editingLiveMeta && (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-3 space-y-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                    <select
+                      value={classLevel}
+                      onChange={(e) => setClassLevel(e.target.value)}
+                      className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs"
+                    >
+                      {CLASS_LEVELS.map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={subject}
+                      onChange={(e) => setSubject(e.target.value)}
+                      className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs"
+                    >
+                      {SUBJECT_PRESETS.map((s) => (
+                        <option key={s.id} value={s.name}>
+                          {s.name}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      value={studentRoll}
+                      onChange={(e) => setStudentRoll(e.target.value)}
+                      placeholder="রোল নম্বর"
+                      className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs"
+                    />
+                    <input
+                      type="text"
+                      value={studentName}
+                      onChange={(e) => setStudentName(e.target.value)}
+                      placeholder="শিক্ষার্থীর নাম"
+                      className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs"
+                    />
+                  </div>
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => void handleUpdateLiveMeta()}
+                      className="rounded-md bg-emerald-600 px-3 py-1 text-xs font-semibold text-white cursor-pointer"
+                    >
+                      তথ্য আপডেট করুন
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
                 <div className="flex items-center gap-2.5">
                   <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center">
@@ -1033,7 +1360,8 @@ export const ScriptGraderView: React.FC<ScriptGraderViewProps> = ({
                   </div>
                   <div>
                     <h3 className="text-sm font-bold text-slate-900">
-                      রোল: {toBnDigits(studentRoll)} · {studentName.trim() || result.studentDetectedName || 'শিক্ষার্থী'}
+                      রোল: {toBnDigits(studentRoll || 'শনাক্ত হয়নি')} ·{' '}
+                      {studentName.trim() || result.studentDetectedName || 'শিক্ষার্থী'}
                     </h3>
                     <p className="text-xs text-slate-500">
                       {classLevel} · {subject} · {result.gradeSummary}
@@ -1066,6 +1394,11 @@ export const ScriptGraderView: React.FC<ScriptGraderViewProps> = ({
               <p className="text-xs sm:text-sm text-slate-700 leading-relaxed bg-slate-50 rounded-lg p-3 border border-slate-200">
                 {result.overallFeedback}
               </p>
+
+              {/* Unified MCQ Evaluation Breakdown */}
+              {result.mcqEvaluation?.hasMcq && (
+                <McqEvaluationSection mcqEval={result.mcqEvaluation} />
+              )}
 
               <div className="space-y-4">
                 {result.items.map((item, idx) => (
@@ -1124,7 +1457,7 @@ export const ScriptGraderView: React.FC<ScriptGraderViewProps> = ({
             <div className="space-y-1">
               <h2 className="text-sm font-bold text-slate-900">নতুন প্রশ্নপত্র আপলোড ও সংরক্ষণ</h2>
               <p className="text-xs text-slate-500">
-                প্রশ্নপত্রের ছবি/PDF আপলোড করলে AI সব প্রশ্ন ও নম্বর পড়ে নেবে; এরপর শ্রেণি ও বিষয় অনুযায়ী একাধিক প্রশ্ন সেভ রাখতে পারবেন।
+                প্রশ্নপত্রের সর্বোচ্চ ৩০ পাতার ছবি/PDF আপলোড বা স্ক্যান করলে AI সব প্রশ্ন ও নম্বর পড়বে এবং বহুনির্বাচনী (MCQ) থাকলে তার সঠিক উত্তরমালাও অটো সেভ করবে।
               </p>
             </div>
 
@@ -1200,7 +1533,7 @@ export const ScriptGraderView: React.FC<ScriptGraderViewProps> = ({
                 className="hidden"
               />
 
-              <div className="flex flex-col sm:flex-row gap-2.5 items-stretch">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-stretch">
                 <div
                   onClick={() => questionInputRef.current?.click()}
                   role="button"
@@ -1211,33 +1544,42 @@ export const ScriptGraderView: React.FC<ScriptGraderViewProps> = ({
                       questionInputRef.current?.click();
                     }
                   }}
-                  className="flex-1 rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 hover:border-emerald-500 hover:bg-emerald-50/30 p-3.5 text-center cursor-pointer transition-colors"
+                  className="rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 hover:border-emerald-500 hover:bg-emerald-50/30 p-3.5 text-center cursor-pointer transition-colors"
                 >
                   <Upload className="w-5 h-5 text-emerald-700 mx-auto mb-1" />
-                  <p className="text-xs font-semibold text-slate-800">প্রশ্নপত্রের ছবি বা PDF আপলোড করুন</p>
-                  <p className="text-[11px] text-slate-500">সর্বোচ্চ ৫টি পাতা (JPG, PNG, PDF)</p>
+                  <p className="text-xs font-semibold text-slate-800">প্রশ্নপত্রের ছবি / PDF নিন</p>
+                  <p className="text-[11px] text-slate-500">সর্বোচ্চ {toBnDigits(MAX_FILES)}টি পাতা</p>
                 </div>
 
-                {qFiles.length > 0 && (
-                  <button
-                    type="button"
-                    disabled={extractingQ}
-                    onClick={() => void handleExtractQuestion()}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:bg-slate-400 px-4 py-3 text-xs font-semibold text-white cursor-pointer shrink-0"
-                  >
-                    {extractingQ ? (
-                      <>
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                        <span>AI প্রশ্ন পড়ছে...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Sparkles className="w-4 h-4" />
-                        <span>প্রশ্ন পড়ুন ও প্রস্তুত করুন</span>
-                      </>
-                    )}
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => setScannerTarget('question')}
+                  disabled={qFiles.length >= MAX_FILES}
+                  className="rounded-xl border-2 border-emerald-400 bg-emerald-50/60 hover:bg-emerald-100/70 disabled:opacity-50 p-3.5 text-center cursor-pointer transition-colors flex flex-col items-center justify-center"
+                >
+                  <Camera className="w-5 h-5 text-emerald-700 mb-1" />
+                  <p className="text-xs font-bold text-emerald-950">ক্যামেরায় প্রশ্ন স্ক্যান</p>
+                  <p className="text-[11px] text-emerald-800">MCQ উত্তর অটো সেভ হবে</p>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={extractingQ || qFiles.length === 0}
+                  onClick={() => void handleExtractQuestion()}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 px-4 py-3 text-xs font-semibold text-white cursor-pointer"
+                >
+                  {extractingQ ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>AI প্রশ্ন ও MCQ পড়ছে...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="w-4 h-4" />
+                      <span>প্রশ্ন পড়ুন ও প্রস্তুত করুন ({toBnDigits(qFiles.length)})</span>
+                    </>
+                  )}
+                </button>
               </div>
 
               {qFiles.length > 0 && (
@@ -1274,6 +1616,85 @@ export const ScriptGraderView: React.FC<ScriptGraderViewProps> = ({
               />
             </div>
 
+            {/* Auto-Solved MCQ Answer Key Section */}
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-3.5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-950">
+                  <ListChecks className="w-4 h-4 text-emerald-700" />
+                  <span>বহুনির্বাচনী (MCQ) উত্তরমালা ({toBnDigits(qMcqKey.length)}টি)</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setQMcqKey((prev) => [
+                      ...prev,
+                      { number: prev.length + 1, question: '', correctLabel: 'ক' },
+                    ])
+                  }
+                  className="inline-flex items-center gap-1 rounded-md border border-emerald-300 bg-white hover:bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-800 cursor-pointer"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>MCQ উত্তর যোগ করুন</span>
+                </button>
+              </div>
+
+              {qMcqKey.length === 0 ? (
+                <p className="text-[11px] text-slate-600">
+                  প্রশ্নপত্রে MCQ থাকলে AI প্রশ্ন পড়ার সাথে সাথে সঠিক উত্তরগুলো এখানে অটো তৈরি করে সেভ করবে। চাইলে হাতেও যোগ করতে পারবেন।
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-60 overflow-y-auto pr-1">
+                  {qMcqKey.map((item, idx) => (
+                    <div
+                      key={idx}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5 text-xs"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <span className="font-bold text-slate-900 font-mono-num">
+                          #{toBnDigits(item.number)}
+                        </span>
+                        {item.question && (
+                          <p className="text-[10px] text-slate-500 truncate">{item.question}</p>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {(['ক', 'খ', 'গ', 'ঘ'] as const).map((lbl) => (
+                          <button
+                            key={lbl}
+                            type="button"
+                            onClick={() =>
+                              setQMcqKey((prev) =>
+                                prev.map((row, rIdx) =>
+                                  rIdx === idx ? { ...row, correctLabel: lbl } : row
+                                )
+                              )
+                            }
+                            className={`w-6 h-6 rounded text-[11px] font-bold cursor-pointer ${
+                              item.correctLabel === lbl
+                                ? 'bg-emerald-600 text-white'
+                                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                            }`}
+                          >
+                            {lbl}
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setQMcqKey((prev) => prev.filter((_, rIdx) => rIdx !== idx))
+                          }
+                          className="p-0.5 text-slate-400 hover:text-red-600 cursor-pointer"
+                          title="মুছুন"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
             {qError && (
               <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
                 {qError}
@@ -1287,7 +1708,7 @@ export const ScriptGraderView: React.FC<ScriptGraderViewProps> = ({
                 className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg border border-emerald-600 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-50 px-4 py-2 text-xs font-semibold text-emerald-900 cursor-pointer"
               >
                 {savingQ ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-                <span>প্রশ্ন সেভ করুন</span>
+                <span>প্রশ্ন ও উত্তর সেভ করুন</span>
               </button>
               <button
                 type="button"
@@ -1418,7 +1839,14 @@ export const ScriptGraderView: React.FC<ScriptGraderViewProps> = ({
                         <>
                           <div className="flex flex-wrap items-start justify-between gap-2">
                             <div>
-                              <h4 className="text-xs sm:text-sm font-bold text-slate-900">{q.title}</h4>
+                              <h4 className="text-xs sm:text-sm font-bold text-slate-900 flex flex-wrap items-center gap-2">
+                                <span>{q.title}</span>
+                                {q.mcqAnswerKey && q.mcqAnswerKey.length > 0 && (
+                                  <span className="rounded bg-emerald-100 border border-emerald-200 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">
+                                    MCQ উত্তর সংরক্ষিত ({toBnDigits(q.mcqAnswerKey.length)}টি)
+                                  </span>
+                                )}
+                              </h4>
                               <p className="text-[11px] text-slate-500">
                                 {q.classLevel} · {q.subject} · পূর্ণমান {toBnDigits(q.totalMarks)} ·{' '}
                                 {formatBnDate(q.createdAt)}
@@ -1710,6 +2138,10 @@ export const ScriptGraderView: React.FC<ScriptGraderViewProps> = ({
                 {activeArchivedScript.overallFeedback}
               </p>
 
+              {activeArchivedScript.mcqEvaluation?.hasMcq && (
+                <McqEvaluationSection mcqEval={activeArchivedScript.mcqEvaluation} />
+              )}
+
               <div className="space-y-3.5">
                 {(activeArchivedScript.items || []).map((item, idx) => (
                   <div key={idx} className="rounded-xl border border-slate-200 p-4 space-y-2.5">
@@ -1754,6 +2186,99 @@ export const ScriptGraderView: React.FC<ScriptGraderViewProps> = ({
           )}
         </div>
       )}
+
+      {/* Multi-Page Live Camera Scanner Modal */}
+      <MultiPageScannerModal
+        isOpen={scannerTarget !== null}
+        maxPages={MAX_FILES}
+        existingCount={scannerTarget === 'question' ? qFiles.length : files.length}
+        title={
+          scannerTarget === 'question'
+            ? 'প্রশ্নপত্র স্ক্যানার (সর্বোচ্চ ৩০ পাতা)'
+            : 'খাতা স্ক্যানার — কভার পেজ ও MCQ সহ (সর্বোচ্চ ৩০ পাতা)'
+        }
+        primaryActionLabel={
+          scannerTarget === 'question'
+            ? 'স্ক্যান শেষ — প্রশ্ন পড়ুন ও MCQ উত্তর সেভ করুন'
+            : 'স্ক্যান শেষ — সরাসরি মূল্যায়ন করুন'
+        }
+        secondaryActionLabel={
+          scannerTarget === 'question' ? 'প্রশ্নপত্রে যুক্ত করুন' : 'খাতায় যুক্ত করুন'
+        }
+        onClose={() => setScannerTarget(null)}
+        onConfirmPages={(scannedPages, runImmediately) => {
+          const mode = scannerTarget;
+          setScannerTarget(null);
+          if (mode === 'script') {
+            const combined = [...files, ...scannedPages].slice(0, MAX_FILES);
+            setFiles(combined);
+            setError(null);
+            if (runImmediately) {
+              void runScriptGrading(combined);
+            }
+          } else if (mode === 'question') {
+            const combined = [...qFiles, ...scannedPages].slice(0, MAX_FILES);
+            setQFiles(combined);
+            setQError(null);
+            if (runImmediately) {
+              void handleExtractQuestion(combined);
+            }
+          }
+        }}
+      />
     </div>
   );
 };
+
+const McqEvaluationSection: React.FC<{ mcqEval: ScriptMcqEvaluation }> = ({ mcqEval }) => (
+  <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-4 space-y-3">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h4 className="text-xs sm:text-sm font-bold text-emerald-950 flex items-center gap-1.5">
+        <ListChecks className="w-4 h-4 text-emerald-700" />
+        <span>বহুনির্বাচনী (MCQ / OMR) মূল্যায়ন ফলাফল</span>
+      </h4>
+      <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold font-mono-num">
+        <span className="rounded bg-white border border-slate-200 px-2 py-0.5 text-slate-700">
+          মোট: {toBnDigits(mcqEval.mcqTotal)}
+        </span>
+        <span className="rounded bg-emerald-100 border border-emerald-200 px-2 py-0.5 text-emerald-800">
+          সঠিক: {toBnDigits(mcqEval.mcqCorrect)}
+        </span>
+        <span className="rounded bg-red-100 border border-red-200 px-2 py-0.5 text-red-800">
+          ভুল: {toBnDigits(mcqEval.mcqWrong)}
+        </span>
+        <span className="rounded bg-slate-100 border border-slate-200 px-2 py-0.5 text-slate-700">
+          খালি: {toBnDigits(mcqEval.mcqBlank)}
+        </span>
+        <span className="rounded bg-slate-900 px-2.5 py-0.5 text-white">
+          নম্বর: {toBnDigits(mcqEval.mcqScore)} / {toBnDigits(mcqEval.mcqTotal)}
+        </span>
+      </div>
+    </div>
+
+    <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 gap-1.5">
+      {(mcqEval.mcqItems || []).map((m, i) => {
+        const style =
+          m.status === 'correct'
+            ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+            : m.status === 'wrong' || m.status === 'multiple'
+              ? 'border-red-300 bg-red-50 text-red-900'
+              : 'border-slate-200 bg-white text-slate-700';
+        return (
+          <div
+            key={`${m.number}-${i}`}
+            className={`rounded-lg border px-2 py-1.5 text-[11px] flex items-center justify-between gap-1 ${style}`}
+          >
+            <span className="font-bold font-mono-num">#{toBnDigits(m.number)}</span>
+            <span className="font-semibold">
+              {m.markedLabel}
+              {m.status === 'wrong' && m.correctLabel && m.correctLabel !== '—'
+                ? ` → ${m.correctLabel}`
+                : ''}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  </div>
+);

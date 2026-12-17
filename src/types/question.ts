@@ -231,6 +231,29 @@ export interface QuizSubmission {
   submittedAt: string;
 }
 
+export interface McqAnswerKeyItem {
+  number: number;
+  question?: string;
+  correctLabel: 'ক' | 'খ' | 'গ' | 'ঘ';
+}
+
+export interface ScriptMcqItemResult {
+  number: number;
+  markedLabel: string;
+  correctLabel: string;
+  status: 'correct' | 'wrong' | 'blank' | 'multiple' | 'unverified';
+}
+
+export interface ScriptMcqEvaluation {
+  hasMcq: boolean;
+  mcqTotal: number;
+  mcqCorrect: number;
+  mcqWrong: number;
+  mcqBlank: number;
+  mcqScore: number;
+  mcqItems: ScriptMcqItemResult[];
+}
+
 export interface ScriptGradingItem {
   questionLabel: string;
   maxMarks: number;
@@ -243,12 +266,15 @@ export interface ScriptGradingItem {
 
 export interface ScriptGradingResult {
   studentDetectedName: string;
+  detectedRoll?: string;
+  detectedClass?: string;
   subject: string;
   totalAwarded: number;
   totalPossible: number;
   gradeSummary: string;
   overallFeedback: string;
   items: ScriptGradingItem[];
+  mcqEvaluation?: ScriptMcqEvaluation;
 }
 
 export interface OmrQuestionResult {
@@ -276,6 +302,7 @@ export interface GradingQuestionSet {
   subject: string;
   totalMarks: number;
   questionText: string;
+  mcqAnswerKey?: McqAnswerKeyItem[];
   sourceType: 'uploaded' | 'text';
   fileCount: number;
   createdAt: string;
@@ -294,5 +321,6 @@ export interface GradedScriptRecord {
   gradeSummary: string;
   overallFeedback: string;
   items: ScriptGradingItem[];
+  mcqEvaluation?: ScriptMcqEvaluation;
   createdAt: string;
 }

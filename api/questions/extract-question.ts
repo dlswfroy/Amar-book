@@ -23,14 +23,35 @@ function parseJsonSafe(rawText: string) {
   }
 }
 
+function normalizeOptionLabel(raw: unknown): 'ক' | 'খ' | 'গ' | 'ঘ' | 'BLANK' {
+  const s = String(raw || '').trim().toUpperCase();
+  if (s === 'A' || s === 'ক' || s === '(A)' || s === '(ক)' || s === '1') return 'ক';
+  if (s === 'B' || s === 'খ' || s === '(B)' || s === '(খ)' || s === '2') return 'খ';
+  if (s === 'C' || s === 'গ' || s === '(C)' || s === '(গ)' || s === '3') return 'গ';
+  if (s === 'D' || s === 'ঘ' || s === '(D)' || s === '(ঘ)' || s === '4') return 'ঘ';
+  return 'BLANK';
+}
+
 const questionExtractSchema = {
   type: Type.OBJECT,
   properties: {
     title: { type: Type.STRING },
     totalMarks: { type: Type.INTEGER },
     questionText: { type: Type.STRING },
+    mcqAnswerKey: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          number: { type: Type.INTEGER },
+          question: { type: Type.STRING },
+          correctLabel: { type: Type.STRING },
+        },
+        required: ['number', 'correctLabel'],
+      },
+    },
   },
-  required: ['title', 'totalMarks', 'questionText'],
+  required: ['title', 'totalMarks', 'questionText', 'mcqAnswerKey'],
 };
 
 class ServiceError extends Error {
@@ -162,8 +183,8 @@ export default async function handler(req: any, res: any) {
     if (rawFiles.length === 0) {
       return res.status(400).json({ error: 'অনুগ্রহ করে প্রশ্নপত্রের ছবি বা PDF আপলোড করুন।' });
     }
-    if (rawFiles.length > 5) {
-      return res.status(400).json({ error: 'একবারে সর্বোচ্চ ৫টি পাতা আপলোড করা যাবে।' });
+    if (rawFiles.length > 30) {
+      return res.status(400).json({ error: 'একবারে সর্বোচ্চ ৩০টি পাতা আপলোড বা স্ক্যান করা যাবে।' });
     }
 
     const allowedMimeTypes = new Set(['application/pdf', 'image/jpeg', 'image/png', 'image/webp']);
@@ -184,14 +205,17 @@ export default async function handler(req: any, res: any) {
 
     const ai = new GoogleGenAI({
       apiKey,
-      httpOptions: { timeout: 24000, headers: { 'User-Agent': 'aistudio-build' } },
+      httpOptions: {
+        timeout: rawFiles.length > 8 ? 55000 : 28000,
+        headers: { 'User-Agent': 'aistudio-build' },
+      },
     });
 
-    const systemInstruction = `তুমি বাংলাদেশের NCTB ও এসএসসি বোর্ড পরীক্ষার প্রশ্নপত্র পাঠক ও সংকলক। আপলোডকৃত প্রশ্নপত্রের ছবি/PDF থেকে প্রতিটি প্রশ্ন, উদ্দীপক, উপ-প্রশ্ন (ক, খ, গ, ঘ), MCQ বিকল্প এবং নির্ধারিত নম্বর হুবহু টেক্সট আকারে বের করবে।`;
-    const userPrompt = `এই প্রশ্নপত্রটি পড়ে সব প্রশ্ন ও নম্বর বণ্টন বের করো:
+    const systemInstruction = `তুমি বাংলাদেশের NCTB ও এসএসসি বোর্ড পরীক্ষার প্রশ্নপত্র পাঠক, সংকলক ও উত্তর সমাধানকারী বিশেষজ্ঞ। আপলোডকৃত প্রশ্নপত্রের ছবি/PDF থেকে প্রতিটি প্রশ্ন, উদ্দীপক, উপ-প্রশ্ন (ক, খ, গ, ঘ), MCQ বিকল্প এবং নির্ধারিত নম্বর হুবহু টেক্সট আকারে বের করবে। প্রশ্নপত্রে বহুনির্বাচনী (MCQ) থাকলে প্রতিটি MCQ সমাধান করে সঠিক উত্তর (ক/খ/গ/ঘ) mcqAnswerKey-তে দেবে।`;
+    const userPrompt = `এই প্রশ্নপত্রটি (${rawFiles.length}টি পাতা) পড়ে সব প্রশ্ন, নম্বর বণ্টন ও MCQ উত্তরমালা বের করো:
 ${classLevel ? `- শ্রেণি: ${classLevel}` : ''}
 ${subject ? `- বিষয়: ${subject}` : ''}
-- title ফিল্ডে সংক্ষিপ্ত শিরোনাম, totalMarks ফিল্ডে পূর্ণমান এবং questionText ফিল্ডে ক্রমিক নম্বরসহ পূর্ণাঙ্গ প্রশ্নপত্র লিখবে।`;
+- title ফিল্ডে সংক্ষিপ্ত শিরোনাম, totalMarks ফিল্ডে পূর্ণমান, questionText ফিল্ডে ক্রমিক নম্বরসহ পূর্ণাঙ্গ প্রশ্নপত্র এবং mcqAnswerKey ফিল্ডে সব MCQ-এর সঠিক উত্তর (number, question, correctLabel: ক/খ/গ/ঘ) অটো-সমাধান করে লিখবে (MCQ না থাকলে [])।`;
 
     const response = await generateWithFallback(
       ai,
@@ -204,10 +228,22 @@ ${subject ? `- বিষয়: ${subject}` : ''}
     }
 
     const parsed = parseJsonSafe(response.text);
+    const mcqAnswerKey = (Array.isArray(parsed.mcqAnswerKey) ? parsed.mcqAnswerKey : [])
+      .slice(0, 100)
+      .map((m: any, idx: number) => {
+        const lbl = normalizeOptionLabel(m?.correctLabel);
+        return {
+          number: Math.max(1, Math.round(Number(m?.number || idx + 1))),
+          question: m?.question ? cleanText(m.question).slice(0, 220) : undefined,
+          correctLabel: (['ক', 'খ', 'গ', 'ঘ'].includes(lbl) ? lbl : 'ক') as 'ক' | 'খ' | 'গ' | 'ঘ',
+        };
+      });
+
     return res.status(200).json({
       title: String(parsed.title || `${subject || 'বিষয়'} - আপলোডকৃত প্রশ্নপত্র`).trim().slice(0, 200),
       totalMarks: Math.max(1, Math.min(500, Number(parsed.totalMarks || 20))),
       questionText: cleanText(parsed.questionText).slice(0, 29000),
+      mcqAnswerKey,
     });
   } catch (error) {
     console.error('Vercel extract-question error:', error);
