@@ -15,6 +15,7 @@ import {
 import { AdminDashboardView } from './components/AdminDashboardView';
 import { FileSolverForm } from './components/FileSolverForm';
 import { GeneratorForm, type FormAccessRestriction } from './components/GeneratorForm';
+import { LectureSheetView } from './components/LectureSheetView';
 import { LoginPage } from './components/LoginPage';
 import { PaperPreview } from './components/PaperPreview';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
@@ -48,7 +49,7 @@ import type {
 import { toBnDigits } from './utils/bengali';
 import { downloadQuestionPaperPdf } from './utils/exportPdf';
 
-type ActiveTab = 'studio' | 'handnotes' | 'bank' | 'saved' | 'admin';
+type ActiveTab = 'studio' | 'handnotes' | 'bank' | 'saved' | 'lectureSheet' | 'admin';
 
 export default function App() {
   const {
@@ -909,6 +910,17 @@ export default function App() {
             >
               সংরক্ষিত সেট ({toBnDigits(savedPapers.length)})
             </button>
+            <button
+              type="button"
+              onClick={() => handleTabSwitch('lectureSheet')}
+              className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                activeTab === 'lectureSheet'
+                  ? 'border-emerald-600 text-slate-900 font-semibold'
+                  : 'border-transparent hover:text-slate-900'
+              }`}
+            >
+              লেকচার সিট
+            </button>
             {isAdmin && (
               <button
                 type="button"
@@ -1025,6 +1037,8 @@ export default function App() {
             }}
             onDeletePaper={handleDeletePaper}
           />
+        ) : activeTab === 'lectureSheet' ? (
+          <LectureSheetView />
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             {/* Left Control Deck */}

@@ -14,11 +14,12 @@ import {
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocFromServer,
   getDocs,
-  getFirestore,
+  initializeFirestore,
   limit,
   onSnapshot,
   query,
@@ -33,6 +34,7 @@ import type {
   GeneratedQuestionPaper,
   GradedScriptRecord,
   GradingQuestionSet,
+  LectureSheetRecord,
   PublishedQuiz,
   QuestionBankItem,
   QuizSubmission,
@@ -41,7 +43,11 @@ import type {
 export const ADMIN_EMAIL = 'fuvoroy9@gmail.com';
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const db = initializeFirestore(
+  app,
+  { experimentalAutoDetectLongPolling: true },
+  firebaseConfig.firestoreDatabaseId
+);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -357,7 +363,7 @@ export async function ensureUserProfile(user: User): Promise<void> {
     const email = clampStr(user.email || '', 160);
     const photoURL = clampStr(user.photoURL || '', 500);
 
-    try {
+    const syncOnce = async () => {
       const snap = await getDoc(userRef);
       if (snap.exists()) {
         const data = snap.data() || {};
@@ -416,7 +422,22 @@ export async function ensureUserProfile(user: User): Promise<void> {
           updatedAt: serverTimestamp(),
         });
       }
+    };
+
+    try {
+      await syncOnce();
     } catch (error) {
+      const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+      const code = (error as { code?: string })?.code || '';
+      if (code === 'unavailable' || msg.includes('offline') || msg.includes('unavailable')) {
+        await new Promise((r) => setTimeout(r, 1200));
+        try {
+          await syncOnce();
+          return;
+        } catch (retryError) {
+          handleFirestoreError(retryError, OperationType.WRITE, userPath);
+        }
+      }
       handleFirestoreError(error, OperationType.WRITE, userPath);
     }
   })();
@@ -1286,6 +1307,8 @@ export async function fetchGradedScripts(uid: string): Promise<GradedScriptRecor
         questionTitle: String(data.questionTitle || ''),
         totalAwarded: Number(data.totalAwarded || 0),
         totalPossible: Number(data.totalPossible || 1),
+        practicalMarks:
+          typeof data.practicalMarks === 'number' ? Number(data.practicalMarks) : undefined,
         gradeSummary: String(data.gradeSummary || ''),
         overallFeedback: String(data.overallFeedback || ''),
         items: Array.isArray(data.items) ? data.items : [],
@@ -1324,6 +1347,11 @@ export async function saveGradedScript(
       })
     : undefined;
 
+  const cleanPracticalMarks =
+    typeof record.practicalMarks === 'number' && !Number.isNaN(record.practicalMarks)
+      ? Math.max(0, Math.min(500, Number(record.practicalMarks)))
+      : undefined;
+
   const normalized: GradedScriptRecord = {
     ...record,
     id: safeId,
@@ -1335,6 +1363,7 @@ export async function saveGradedScript(
     questionTitle: clampStr(record.questionTitle || '', 200),
     totalAwarded: Math.max(0, Math.min(500, Number(record.totalAwarded || 0))),
     totalPossible: Math.max(1, Math.min(500, Number(record.totalPossible || 1))),
+    ...(cleanPracticalMarks !== undefined ? { practicalMarks: cleanPracticalMarks } : {}),
     gradeSummary: clampStr(record.gradeSummary || '', 300),
     overallFeedback: clampStr(record.overallFeedback || '', 4000),
     items: stripUndefined((record.items || []).slice(0, 100)),
@@ -1354,6 +1383,9 @@ export async function saveGradedScript(
       questionTitle: normalized.questionTitle,
       totalAwarded: normalized.totalAwarded,
       totalPossible: normalized.totalPossible,
+      ...(normalized.practicalMarks !== undefined
+        ? { practicalMarks: normalized.practicalMarks }
+        : {}),
       gradeSummary: normalized.gradeSummary,
       overallFeedback: normalized.overallFeedback,
       items: normalized.items,
@@ -1389,6 +1421,28 @@ export async function updateGradedScriptMeta(
   }
 }
 
+export async function updateGradedScriptPractical(
+  user: User,
+  scriptId: string,
+  practicalMarks?: number
+): Promise<void> {
+  const uid = user.uid;
+  const safeId = sanitizeDocId(scriptId);
+  const path = `users/${uid}/gradedScripts/${safeId}`;
+  const cleanMarks =
+    typeof practicalMarks === 'number' && !Number.isNaN(practicalMarks)
+      ? Math.max(0, Math.min(500, Number(practicalMarks)))
+      : undefined;
+  try {
+    await updateDoc(doc(db, 'users', uid, 'gradedScripts', safeId), {
+      practicalMarks: cleanMarks !== undefined ? cleanMarks : deleteField(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 export async function deleteGradedScript(uid: string, scriptId: string): Promise<void> {
   const safeId = sanitizeDocId(scriptId);
   const path = `users/${uid}/gradedScripts/${safeId}`;
@@ -1398,3 +1452,120 @@ export async function deleteGradedScript(uid: string, scriptId: string): Promise
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
+
+export async function fetchLectureSheets(uid: string): Promise<LectureSheetRecord[]> {
+  const path = `users/${uid}/lectureSheets`;
+  try {
+    const q = query(
+      collection(db, 'users', uid, 'lectureSheets'),
+      where('ownerId', '==', uid),
+      limit(40)
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => {
+      const data = d.data();
+      const rawDays = Array.isArray(data.days) ? data.days : [];
+      const rawStudents = Array.isArray(data.students) ? data.students : [];
+      return {
+        id: String(data.id || d.id),
+        classLevel: String(data.classLevel || ''),
+        days: rawDays.map((day: any, idx: number) => ({
+          id: clampStr(day?.id || `day-${idx + 1}`, 64),
+          date: clampStr(day?.date || '', 32),
+        })),
+        students: rawStudents.map((st: any, idx: number) => ({
+          id: clampStr(st?.id || `st-${idx + 1}`, 64),
+          roll: clampStr(st?.roll || '', 40),
+          name: clampStr(st?.name || 'শিক্ষার্থী', 120),
+          entries:
+            st?.entries && typeof st.entries === 'object'
+              ? Object.fromEntries(
+                  Object.entries(st.entries).map(([dayKey, cell]: [string, any]) => [
+                    dayKey,
+                    {
+                      subject: clampStr(cell?.subject || '', 120),
+                      price: Math.max(0, Math.min(100000, Number(cell?.price || 0))),
+                      paid: Math.max(0, Math.min(100000, Number(cell?.paid || 0))),
+                    },
+                  ])
+                )
+              : {},
+        })),
+        createdAt: String(data.clientCreatedAt || new Date().toISOString()),
+      };
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function saveLectureSheet(
+  user: User,
+  record: LectureSheetRecord
+): Promise<LectureSheetRecord> {
+  const uid = user.uid;
+  const safeId = sanitizeDocId(record.id);
+  const path = `users/${uid}/lectureSheets/${safeId}`;
+  await ensureUserProfile(user);
+
+  const normalizedDays = (record.days || []).slice(0, 120).map((day, idx) => ({
+    id: clampStr(day.id || `day-${idx + 1}`, 64),
+    date: clampStr(day.date || new Date().toISOString().slice(0, 10), 32),
+  }));
+
+  const normalizedStudents = (record.students || []).slice(0, 300).map((st, idx) => {
+    const cleanEntries: Record<string, { subject: string; price: number; paid: number }> = {};
+    if (st.entries && typeof st.entries === 'object') {
+      for (const [dayKey, cell] of Object.entries(st.entries)) {
+        if (!cell) continue;
+        cleanEntries[clampStr(dayKey, 64)] = {
+          subject: clampStr(cell.subject || '', 120),
+          price: Math.max(0, Math.min(100000, Number(cell.price || 0))),
+          paid: Math.max(0, Math.min(100000, Number(cell.paid || 0))),
+        };
+      }
+    }
+    return {
+      id: clampStr(st.id || `st-${idx + 1}`, 64),
+      roll: clampStr(st.roll.trim(), 40),
+      name: clampStr(st.name.trim() || 'শিক্ষার্থী', 120),
+      entries: cleanEntries,
+    };
+  });
+
+  const normalized: LectureSheetRecord = {
+    id: safeId,
+    classLevel: clampStr(record.classLevel.trim() || '৯ম-১০ম শ্রেণি (এসএসসি)', 120),
+    days: normalizedDays,
+    students: normalizedStudents,
+    createdAt: clampStr(record.createdAt || new Date().toISOString(), 64),
+  };
+
+  try {
+    const ref = doc(db, 'users', uid, 'lectureSheets', safeId);
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        classLevel: normalized.classLevel,
+        days: normalized.days,
+        students: normalized.students,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        id: safeId,
+        ownerId: uid,
+        classLevel: normalized.classLevel,
+        days: normalized.days,
+        students: normalized.students,
+        clientCreatedAt: normalized.createdAt,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return normalized;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+

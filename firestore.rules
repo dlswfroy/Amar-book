@@ -195,7 +195,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'ownerId', 'classLevel', 'subject', 'studentRoll', 'studentName',
-          'questionId', 'questionTitle', 'totalAwarded', 'totalPossible',
+          'questionId', 'questionTitle', 'totalAwarded', 'totalPossible', 'practicalMarks',
           'gradeSummary', 'overallFeedback', 'items', 'mcqEvaluation', 'clientCreatedAt', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id) && data.id == scriptId
@@ -208,11 +208,33 @@ service cloud.firestore {
         && data.questionTitle is string && data.questionTitle.size() <= 200
         && (data.totalAwarded is int || data.totalAwarded is float) && data.totalAwarded >= 0 && data.totalAwarded <= 500
         && (data.totalPossible is int || data.totalPossible is float) && data.totalPossible >= 1 && data.totalPossible <= 500
+        && (!('practicalMarks' in data) || ((data.practicalMarks is int || data.practicalMarks is float) && data.practicalMarks >= 0 && data.practicalMarks <= 500))
         && data.gradeSummary is string && data.gradeSummary.size() <= 300
         && data.overallFeedback is string && data.overallFeedback.size() <= 4000
         && data.items is list && data.items.size() <= 100
         && (data.items.size() == 0 || data.items[0] is map)
         && (!('mcqEvaluation' in data) || (data.mcqEvaluation is map && data.mcqEvaluation.keys().size() <= 10))
+        && data.clientCreatedAt is string && data.clientCreatedAt.size() >= 1 && data.clientCreatedAt.size() <= 64
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLectureSheet(data, userId, sheetId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'classLevel', 'days', 'students',
+          'clientCreatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'classLevel', 'days', 'students',
+          'clientCreatedAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == sheetId
+        && isValidId(data.ownerId) && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.classLevel is string && data.classLevel.size() >= 1 && data.classLevel.size() <= 120
+        && data.days is list && data.days.size() <= 120
+        && (data.days.size() == 0 || data.days[0] is map)
+        && data.students is list && data.students.size() <= 300
+        && (data.students.size() == 0 || data.students[0] is map)
         && data.clientCreatedAt is string && data.clientCreatedAt.size() >= 1 && data.clientCreatedAt.size() <= 64
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -471,9 +493,34 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'classLevel', 'subject', 'studentRoll', 'studentName', 'updatedAt'
+            'classLevel', 'subject', 'studentRoll', 'studentName', 'practicalMarks', 'updatedAt'
           ]);
         allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(scriptId);
+      }
+
+      match /lectureSheets/{sheetId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(sheetId);
+        allow list: if isVerifiedOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(sheetId)
+          && isValidLectureSheet(incoming(), userId, sheetId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && get(/databases/$(database)/documents/users/$(userId)).data.isBlocked == false;
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(sheetId)
+          && isValidLectureSheet(incoming(), userId, sheetId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().id == existing().id
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'classLevel', 'days', 'students', 'updatedAt'
+          ]);
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(sheetId);
       }
     }
 

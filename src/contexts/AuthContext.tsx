@@ -77,7 +77,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       .catch((err) => {
         console.error('Failed to sync profile:', err);
         if (active) {
-          setAuthError('প্রোফাইল তথ্য সিঙ্ক করতে সমস্যা হয়েছে। অনুগ্রহ করে আবার লগইন করুন।');
+          const msg = err instanceof Error ? err.message.toLowerCase() : '';
+          if (msg.includes('offline') || msg.includes('unavailable')) {
+            setAuthError('ইন্টারনেট বা ডাটাবেস সংযোগ পাওয়া যাচ্ছে না। অনুগ্রহ করে সংযোগ পরীক্ষা করে পেজ রিলোড করুন।');
+          } else {
+            setAuthError('প্রোফাইল তথ্য সিঙ্ক করতে সমস্যা হয়েছে। অনুগ্রহ করে আবার লগইন করুন।');
+          }
         }
       })
       .finally(() => {

@@ -1,10 +1,12 @@
 import 'dotenv/config';
 import express from 'express';
 import fs from 'fs';
+import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import {
   checkOmrSheet,
+  extractLectureSheetFromFiles,
   extractQuestionPaper,
   generateQuestionPaper,
   gradeStudentScript,
@@ -20,6 +22,7 @@ const PORT = Number(process.env.PORT || 3000);
 
 async function startServer() {
   const app = express();
+  const httpServer = http.createServer(app);
   app.use(express.json({ limit: '50mb' }));
 
   app.get('/api/health', (_req, res) => {
@@ -110,10 +113,27 @@ async function startServer() {
     }
   });
 
+  app.post('/api/lecture-sheet/extract', async (req, res) => {
+    try {
+      const result = await extractLectureSheetFromFiles(req.body);
+      res.json(result);
+    } catch (error: unknown) {
+      console.error('Extract lecture sheet error:', error);
+      const mapped = mapServiceError(
+        error,
+        'লেকচার সিটের ছবি থেকে তথ্য পড়তে সমস্যা হয়েছে। অনুগ্রহ করে আরও পরিষ্কার ছবি দিয়ে চেষ্টা করুন।'
+      );
+      res.status(mapped.status).json({ error: mapped.error });
+    }
+  });
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: { server: httpServer },
+        ws: { server: httpServer },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -130,7 +150,7 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`Server running on http://0.0.0.0:${PORT}`);
   });
 }

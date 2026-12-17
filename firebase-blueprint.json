@@ -568,6 +568,10 @@
         "totalPossible": {
           "type": "number"
         },
+        "practicalMarks": {
+          "type": "number",
+          "description": "Optional practical exam marks entered in the class/subject marksheet register."
+        },
         "gradeSummary": {
           "type": "string",
           "maxLength": 300
@@ -614,6 +618,57 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "LectureSheetRecord": {
+      "title": "LectureSheetRecord",
+      "description": "Class-wise lecture sheet distribution and payment ledger tracking student roll, name, distribution dates, subject, price, and paid amounts.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "classLevel": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "days": {
+          "type": "array",
+          "description": "Ordered list of distribution date columns (id and YYYY-MM-DD date)."
+        },
+        "students": {
+          "type": "array",
+          "description": "Student rows with roll, name, and per-day subject, price, and paid map."
+        },
+        "clientCreatedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "classLevel",
+        "days",
+        "students",
+        "clientCreatedAt",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -636,6 +691,10 @@
     "/users/{userId}/gradedScripts/{scriptId}": {
       "schema": { "$ref": "#/entities/GradedScriptRecord" },
       "description": "AI-graded student scripts archived by class, subject, and student roll number."
+    },
+    "/users/{userId}/lectureSheets/{sheetId}": {
+      "schema": { "$ref": "#/entities/LectureSheetRecord" },
+      "description": "Per-class lecture sheet distribution and payment ledger."
     },
     "/quizzes/{quizId}": {
       "schema": { "$ref": "#/entities/PublishedQuiz" },

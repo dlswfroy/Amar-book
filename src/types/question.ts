@@ -318,9 +318,37 @@ export interface GradedScriptRecord {
   questionTitle: string;
   totalAwarded: number;
   totalPossible: number;
+  practicalMarks?: number;
   gradeSummary: string;
   overallFeedback: string;
   items: ScriptGradingItem[];
   mcqEvaluation?: ScriptMcqEvaluation;
   createdAt: string;
 }
+
+export interface LectureSheetDay {
+  id: string;
+  date: string; // YYYY-MM-DD
+}
+
+export interface LectureSheetCellEntry {
+  subject: string;
+  price: number;
+  paid: number;
+}
+
+export interface LectureSheetStudentRow {
+  id: string;
+  roll: string;
+  name: string;
+  entries: Record<string, LectureSheetCellEntry>;
+}
+
+export interface LectureSheetRecord {
+  id: string;
+  classLevel: string;
+  days: LectureSheetDay[];
+  students: LectureSheetStudentRow[];
+  createdAt: string;
+}
+

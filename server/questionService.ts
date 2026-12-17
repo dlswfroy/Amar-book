@@ -1939,6 +1939,278 @@ export async function checkOmrSheet(rawBody: unknown) {
   };
 }
 
+export interface ExtractedLectureSheetColumn {
+  colKey: string;
+  date: string;
+  subject: string;
+  note?: string;
+}
+
+export interface ExtractedLectureSheetRow {
+  roll: string;
+  name: string;
+  cells: Array<{
+    colKey: string;
+    price: number;
+    paid: number;
+  }>;
+}
+
+function normalizeExtractedSubject(raw: unknown): string {
+  const s = String(raw || '').trim();
+  const lower = s.toLowerCase();
+  if (!s) return 'অন্যান্য';
+  if (lower.includes('ict') || s.includes('আইসিটি') || s.includes('তথ্য')) {
+    return 'তথ্য ও যোগাযোগ প্রযুক্তি (ICT)';
+  }
+  if (s.includes('বাংলা ১') || s.includes('বাংলা প্র') || lower.includes('bangla 1')) {
+    return 'বাংলা ১ম পত্র';
+  }
+  if (s.includes('বাংলা ২') || s.includes('বাংলা দ্বি') || lower.includes('bangla 2')) {
+    return 'বাংলা ২য় পত্র';
+  }
+  if (s === 'বাংলা' || s === 'বাং' || s.startsWith('বাংলা')) {
+    return 'বাংলা ১ম পত্র';
+  }
+  if (s.includes('ইংরেজি ২') || s.includes('ইং ২') || lower.includes('english 2')) {
+    return 'ইংরেজি ২য় পত্র';
+  }
+  if (s.includes('ইংরেজি ১') || s.includes('ইং ১') || lower.includes('english 1')) {
+    return 'ইংরেজি ১ম পত্র';
+  }
+  if (s.includes('ইংরেজি') || s.startsWith('ইং') || lower.includes('english')) {
+    return 'ইংরেজি ২য় পত্র';
+  }
+  if (s.includes('উচ্চতর') || lower.includes('higher math')) {
+    return 'উচ্চতর গণিত';
+  }
+  if (s.includes('গণিত') || lower.includes('math')) {
+    return 'গণিত';
+  }
+  if (s.includes('পদার্থ') || lower.includes('physics')) {
+    return 'পদার্থবিজ্ঞান';
+  }
+  if (s.includes('রসায়ন') || lower.includes('chemistry')) {
+    return 'রসায়ন';
+  }
+  if (s.includes('জীব') || lower.includes('biology')) {
+    return 'জীববিজ্ঞান';
+  }
+  if (s.includes('কৃষি') || lower.includes('agri')) {
+    return 'কৃষি শিক্ষা';
+  }
+  if (s.includes('বিজ্ঞান') || lower.includes('science')) {
+    return 'বিজ্ঞান';
+  }
+  if (s.includes('বিশ্বপরিচয়') || s.includes('বাওবি') || lower.includes('bgs')) {
+    return 'বাংলাদেশ ও বিশ্বপরিচয়';
+  }
+  if (s.includes('ইতিহাস') || lower.includes('history')) {
+    return 'বাংলাদেশের ইতিহাস ও বিশ্বসভ্যতা';
+  }
+  if (s.includes('ভূগোল') || lower.includes('geography')) {
+    return 'ভূগোল ও পরিবেশ';
+  }
+  if (s.includes('পৌরনীতি') || lower.includes('civics')) {
+    return 'পৌরনীতি ও নাগরিকতা';
+  }
+  if (s.includes('অর্থনীতি') || lower.includes('economics')) {
+    return 'অর্থনীতি';
+  }
+  if (s.includes('পূর্বের') || s.includes('বকেয়া') || s === 'পূর্বের হিসাব') {
+    return 'পূর্বের হিসাব';
+  }
+  if (s.includes('হিসাব') || lower.includes('accounting')) {
+    return 'হিসাববিজ্ঞান';
+  }
+  if (s.includes('ব্যবসায়') || lower.includes('business')) {
+    return 'ব্যবসায় উদ্যোগ';
+  }
+  if (s.includes('ফিন্যান্স') || lower.includes('finance')) {
+    return 'ফিন্যান্স ও ব্যাংকিং';
+  }
+  if (s.includes('ইসলাম')) {
+    return 'ইসলাম ও নৈতিক শিক্ষা';
+  }
+  if (s.includes('হিন্দু')) {
+    return 'হিন্দুধর্ম ও নৈতিক শিক্ষা';
+  }
+  if (s.includes('গার্হস্থ্য')) {
+    return 'গার্হস্থ্য বিজ্ঞান';
+  }
+  return s.slice(0, 120);
+}
+
+function normalizeIsoDate(raw: unknown, fallbackDate: string): string {
+  const bnToAscii = String(raw || '')
+    .trim()
+    .replace(/[০-৯]/g, (d) => String('০১২৩৪৫৬৭৮৯'.indexOf(d)));
+  if (/^\d{4}-\d{2}-\d{2}$/.test(bnToAscii)) {
+    return bnToAscii;
+  }
+  const dmy = bnToAscii.match(/(\d{1,2})[\/.\-](\d{1,2})(?:[\/.\-](\d{2,4}))?/);
+  if (dmy) {
+    const day = Number(dmy[1]);
+    const month = Number(dmy[2]);
+    let year = dmy[3] ? Number(dmy[3]) : new Date().getFullYear();
+    if (year < 100) year += 2000;
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    }
+  }
+  return fallbackDate;
+}
+
+export async function extractLectureSheetFromFiles(rawBody: unknown) {
+  const body = (rawBody && typeof rawBody === 'object' ? rawBody : {}) as Record<string, any>;
+  const rawFiles = Array.isArray(body.files) ? body.files : [];
+  if (rawFiles.length === 0) {
+    throw new ServiceError(400, 'অনুগ্রহ করে লেকচার সিটের তালিকা বা হিসাবের ছবি আপলোড করুন।');
+  }
+  if (rawFiles.length > 5) {
+    throw new ServiceError(400, 'একবারে সর্বোচ্চ ৫টি ছবি আপলোড করা যাবে।');
+  }
+
+  const allowedMimeTypes = new Set(['application/pdf', 'image/jpeg', 'image/png', 'image/webp']);
+  const inputBlocks: Array<Record<string, unknown>> = [];
+
+  for (const f of rawFiles) {
+    let mime = String(f?.mimeType || '').toLowerCase().trim();
+    if (mime === 'image/jpg') mime = 'image/jpeg';
+    if (!allowedMimeTypes.has(mime)) {
+      throw new ServiceError(400, 'শুধুমাত্র JPG, PNG, WebP বা PDF ফাইল আপলোড করুন।');
+    }
+    const base64 = String(f?.dataBase64 || '').replace(/^data:[^;]+;base64,/, '').trim();
+    if (!base64) {
+      throw new ServiceError(400, 'আপলোডকৃত ফাইলটি খালি বা ত্রুটিপূর্ণ।');
+    }
+    inputBlocks.push({
+      type: mime === 'application/pdf' ? 'document' : 'image',
+      mime_type: mime,
+      data: base64,
+    });
+  }
+
+  const classLevel = String(body.classLevel || '').trim();
+  const currentYear = new Date().getFullYear();
+  const todayIso = new Date().toISOString().slice(0, 10);
+
+  const ai = getAiClient(55000);
+  const systemInstruction = `তুমি বাংলাদেশের স্কুল ও কোচিং সেন্টারের হাতে লেখা "লেকচার সিট বিতরণ ও হিসাব রেজিস্টার" পড়ার একজন নিখুঁত ডাটা-এন্ট্রি বিশেষজ্ঞ।
+ছবিতে থাকা টেবিল থেকে প্রতিটি শিক্ষার্থীর রোল, নাম এবং বাম থেকে ডান দিকে প্রতিটি কলাম/বিষয়-ভিত্তিক বিতরণের তারিখ, বিষয়, দাম ("পাবে") ও "জমা" টাকার সংখ্যা হুবহু ইংরেজি সংখ্যায় JSON আকারে বের করবে।
+
+গুরুত্বপূর্ণ নিয়ম:
+১. হাতে লেখা বাংলা অঙ্ক (০, ১, ২, ৩, ৪, ৫, ৬, ৭, ৮, ৯) সঠিকভাবে সংখ্যায় রূপান্তর করবে (যেমন: ৫ -> 5, ২০ -> 20, ২৫ -> 25, ৪০ -> 40, ৫০ -> 50, ৬০ -> 60, ৬৫ -> 65)।
+২. কোনো ঘরে "X", "-", "/" বা ফাঁকা থাকলে সেটির মান 0 ধরবে।
+৩. টেবিলের বাম থেকে ডান দিকে প্রতিটি বিষয়/তারিখের জন্য সাধারণত "পাবে" ও "জমা" দুটি কলাম মিলে ১টি এন্ট্রি হয়; তবে কখনো কোনো বিষয়ের নিচে শুধু একটি কলাম ("পাবে"/দাম) থাকতে পারে (সেক্ষেত্রে price = ওই সংখ্যা এবং paid = 0 ধরবে)।
+৪. প্রথম দিকের কলামে যদি তারিখ ছাড়া পূর্বের "পাবে" ও "জমা" থাকে, তবে সেটির subject "পূর্বের হিসাব" এবং date প্রথম তারিখের আগের তারিখ দেবে।
+৫. বিষয় ও তারিখ টেবিলের উপরে অথবা নিচে লেখা থাকতে পারে (যেমন: "ICT", "ইং ২য়", "পদার্থ", "কৃষি", "বাংলা", "রসায়ন" এবং তারিখ "০৬/১২", "০৯/১২", "১০/১২", "১২/১২", "১৫/১২")। বছর উল্লেখ না থাকলে অবশ্যই ${currentYear} সাল ধরে "YYYY-MM-DD" লিখবে (যেমন: "${currentYear}-12-06")।
+৬. ডান পাশের একেবারে প্রান্তের বাইরে হাতে লেখা মোট বকেয়া (summary balance) আলাদা কলাম হিসেবে নেবে না।
+৭. প্রতিটি শিক্ষার্থীর বাংলা নামের বানান ও যুক্তাক্ষর (যেমন: মোছাঃ, মোঃ, রুখছানা, শ্যামল, হাঁসদা, সনাতন, নিশিকান্ত, আব্দুল্লাহ্) ছবির সাথে মিলিয়ে নির্ভুলভাবে লিখবে।`;
+
+  const userPrompt = `${classLevel ? `শ্রেণি: ${classLevel}\n` : ''}এই ছবির টেবিল থেকে নিচের ঠিক এই JSON ফরম্যাটে আউটপুট দাও:
+{
+  "columns": [{ "date": "YYYY-MM-DD", "subject": "বিষয়ের নাম" }],
+  "rows": [{ "roll": "1", "name": "শিক্ষার্থীর পূর্ণ নাম", "entries": [[price, paid], ...] }]
+}
+খেয়াল রাখবে প্রতিটি শিক্ষার্থীর "entries" অ্যারের দৈর্ঘ্য অবশ্যই "columns" অ্যারের দৈর্ঘ্যের সমান হবে এবং বাম থেকে ডানের ক্রমে থাকবে।`;
+
+  inputBlocks.push({ type: 'text', text: userPrompt });
+
+  let rawText = '';
+  const attempts: Array<{ model: string; thinkingLevel?: 'low'; delayMs: number }> = [
+    { model: 'gemini-4-hydrogen', thinkingLevel: 'low', delayMs: 0 },
+    { model: 'gemini-4-hydrogen', thinkingLevel: 'low', delayMs: 350 },
+  ];
+
+  let lastError: unknown;
+  for (const attempt of attempts) {
+    if (attempt.delayMs > 0) {
+      await new Promise((r) => setTimeout(r, attempt.delayMs));
+    }
+    try {
+      const interaction = await ai.interactions.create({
+        model: attempt.model,
+        system_instruction: systemInstruction,
+        input: inputBlocks as any,
+        ...(attempt.thinkingLevel ? { generation_config: { thinking_level: attempt.thinkingLevel } } : {}),
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+        },
+        store: false,
+      });
+      rawText = interaction.output_text?.trim() || '';
+      if (rawText) break;
+    } catch (err) {
+      lastError = err;
+      const msg = err instanceof Error ? err.message : String(err);
+      if (
+        msg.includes('400') ||
+        msg.includes('403') ||
+        msg.includes('API_KEY_INVALID') ||
+        msg.includes('PERMISSION_DENIED')
+      ) {
+        throw err;
+      }
+    }
+  }
+
+  if (!rawText) {
+    if (lastError) throw lastError;
+    throw new ServiceError(500, 'ছবি থেকে লেকচার সিটের তথ্য পড়া যায়নি। অনুগ্রহ করে আরও পরিষ্কার ছবি দিন।');
+  }
+
+  const parsed = parseJsonSafe(rawText);
+  const rawColumns = Array.isArray(parsed.columns) ? parsed.columns : [];
+  const rawRows = Array.isArray(parsed.rows) ? parsed.rows : [];
+
+  const columns: ExtractedLectureSheetColumn[] = rawColumns.slice(0, 30).map((c: any, idx: number) => ({
+    colKey: `col-${idx + 1}`,
+    date: normalizeIsoDate(c?.date, todayIso),
+    subject: normalizeExtractedSubject(c?.subject),
+  }));
+
+  const rows: ExtractedLectureSheetRow[] = rawRows
+    .slice(0, 300)
+    .map((r: any, idx: number) => {
+      const roll = String(r?.roll ?? idx + 1)
+        .replace(/[০-৯]/g, (d) => String('০১২৩৪৫৬৭৮৯'.indexOf(d)))
+        .trim()
+        .slice(0, 40);
+      const name = String(r?.name || 'শিক্ষার্থী').trim().slice(0, 120);
+      const rawEntries = Array.isArray(r?.entries) ? r.entries : [];
+
+      return {
+        roll: roll || String(idx + 1),
+        name: name || 'শিক্ষার্থী',
+        cells: columns.map((col, cIdx) => {
+          const pair = rawEntries[cIdx];
+          let price = 0;
+          let paid = 0;
+          if (Array.isArray(pair)) {
+            price = Math.max(0, Math.min(100000, Number(pair[0] || 0) || 0));
+            paid = Math.max(0, Math.min(100000, Number(pair[1] || 0) || 0));
+          } else if (pair && typeof pair === 'object') {
+            price = Math.max(0, Math.min(100000, Number(pair.price || 0) || 0));
+            paid = Math.max(0, Math.min(100000, Number(pair.paid || 0) || 0));
+          }
+          return {
+            colKey: col.colKey,
+            price,
+            paid,
+          };
+        }),
+      };
+    })
+    .filter((r: ExtractedLectureSheetRow) => Boolean(r.name));
+
+  return {
+    columns,
+    rows,
+  };
+}
+
 export function mapServiceError(
   error: unknown,
   fallbackMessage: string

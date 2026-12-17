@@ -19,6 +19,7 @@ import {
   Save,
   Search,
   Sparkles,
+  Table2,
   Trash2,
   Upload,
   X,
@@ -33,6 +34,7 @@ import {
   saveGradedScript,
   saveGradingQuestion,
   updateGradedScriptMeta,
+  updateGradedScriptPractical,
   updateGradingQuestion,
 } from '../firebase';
 import type {
@@ -46,6 +48,7 @@ import type {
 } from '../types/question';
 import { formatBnDate, toBnDigits } from '../utils/bengali';
 import { HandNoteCard } from './HandNoteCard';
+import { MarksheetRegisterView } from './MarksheetRegisterView';
 import { MultiPageScannerModal } from './MultiPageScannerModal';
 import { RichMathText } from './RichMathText';
 
@@ -58,7 +61,7 @@ interface ScriptGraderViewProps {
   savedPapers?: GeneratedQuestionPaper[];
 }
 
-type GraderSubTab = 'grade' | 'questions' | 'archive';
+type GraderSubTab = 'grade' | 'questions' | 'archive' | 'marksheet';
 
 const MAX_FILES = 30;
 const TARGET_VERCEL_SAFE_BYTES = 3.7 * 1024 * 1024;
@@ -884,10 +887,27 @@ export const ScriptGraderView: React.FC<ScriptGraderViewProps> = ({
     });
   };
 
+  const handleUpdatePracticalMarks = async (scriptId: string, practicalMarks?: number) => {
+    if (!user) return;
+    await updateGradedScriptPractical(user, scriptId, practicalMarks);
+    setGradedScripts((prev) =>
+      prev.map((s) => (s.id === scriptId ? { ...s, practicalMarks } : s))
+    );
+    setActiveArchivedScript((prev) =>
+      prev && prev.id === scriptId ? { ...prev, practicalMarks } : prev
+    );
+  };
+
+  const marksheetCountForSelected = useMemo(
+    () =>
+      gradedScripts.filter((sc) => sc.classLevel === classLevel && sc.subject === subject).length,
+    [gradedScripts, classLevel, subject]
+  );
+
   return (
     <div className="space-y-4">
       {/* Top Workspace Tabs for Grader */}
-      <div className="rounded-xl border border-slate-200 bg-white p-1.5 grid grid-cols-1 sm:grid-cols-3 gap-1.5 shadow-xs">
+      <div className="rounded-xl border border-slate-200 bg-white p-1.5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-1.5 shadow-xs">
         <button
           type="button"
           onClick={() => setSubTab('grade')}
@@ -925,6 +945,19 @@ export const ScriptGraderView: React.FC<ScriptGraderViewProps> = ({
         >
           <Archive className="w-3.5 h-3.5 shrink-0" />
           <span>মূল্যায়নকৃত খাতা ({toBnDigits(gradedScripts.length)})</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setSubTab('marksheet')}
+          className={`flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+            subTab === 'marksheet'
+              ? 'bg-emerald-600 text-white'
+              : 'text-slate-700 hover:bg-slate-100'
+          }`}
+        >
+          <Table2 className="w-3.5 h-3.5 shrink-0" />
+          <span>নম্বরপত্র ({toBnDigits(marksheetCountForSelected)})</span>
         </button>
       </div>
 
@@ -1376,10 +1409,20 @@ export const ScriptGraderView: React.FC<ScriptGraderViewProps> = ({
                       সেভ হচ্ছে...
                     </span>
                   ) : savedScriptId ? (
-                    <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800">
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                      রোল অনুযায়ী সংরক্ষিত
-                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800">
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                        রোল অনুযায়ী সংরক্ষিত
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setSubTab('marksheet')}
+                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 px-2.5 py-1 text-[11px] font-semibold text-white cursor-pointer"
+                      >
+                        <Table2 className="w-3.5 h-3.5" />
+                        <span>নম্বরপত্র দেখুন</span>
+                      </button>
+                    </div>
                   ) : null}
 
                   <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-center">
@@ -2185,6 +2228,31 @@ export const ScriptGraderView: React.FC<ScriptGraderViewProps> = ({
             </div>
           )}
         </div>
+      )}
+
+      {/* TAB 4: DYNAMIC MARKSHEET / MARKS REGISTER PER CLASS & SUBJECT */}
+      {subTab === 'marksheet' && (
+        <MarksheetRegisterView
+          gradedScripts={gradedScripts}
+          classLevel={classLevel}
+          subject={subject}
+          onClassChange={setClassLevel}
+          onSubjectChange={setSubject}
+          onUpdatePracticalMarks={handleUpdatePracticalMarks}
+          onOpenScriptDetail={(sc) => {
+            setArchiveClass(sc.classLevel);
+            setArchiveSubject(sc.subject);
+            setActiveArchivedScript(sc);
+            setEditingScriptMeta(false);
+            setScriptMetaDraft({
+              classLevel: sc.classLevel,
+              subject: sc.subject,
+              studentRoll: sc.studentRoll,
+              studentName: sc.studentName,
+            });
+            setSubTab('archive');
+          }}
+        />
       )}
 
       {/* Multi-Page Live Camera Scanner Modal */}
