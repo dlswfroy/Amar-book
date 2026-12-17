@@ -109,44 +109,62 @@ function readFileAsBase64(file: File): Promise<string> {
 }
 
 async function prepareLedgerImage(file: File): Promise<{ dataBase64: string; mimeType: string }> {
-  const mime = (file.type || 'image/jpeg').toLowerCase();
-  const rawBase64 = await readFileAsBase64(file);
-  if (!mime.startsWith('image/')) {
-    return { dataBase64: rawBase64, mimeType: mime || 'application/pdf' };
+  const lowerName = (file.name || '').toLowerCase();
+  const inferredMime = file.type
+    ? file.type.toLowerCase()
+    : lowerName.endsWith('.pdf')
+      ? 'application/pdf'
+      : 'image/jpeg';
+
+  if (!inferredMime.startsWith('image/')) {
+    const rawBase64 = await readFileAsBase64(file);
+    return { dataBase64: rawBase64, mimeType: inferredMime };
   }
 
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.onload = () => {
-      try {
-        const maxDim = 1500;
-        let { width, height } = img;
-        if (width > maxDim || height > maxDim) {
-          const scale = Math.min(maxDim / width, maxDim / height);
-          width = Math.round(width * scale);
-          height = Math.round(height * scale);
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const compressed = await new Promise<{ dataBase64: string; mimeType: string } | null>((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const maxDim = 1280;
+          let { width, height } = img;
+          if (width > maxDim || height > maxDim) {
+            const scale = Math.min(maxDim / width, maxDim / height);
+            width = Math.round(width * scale);
+            height = Math.round(height * scale);
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            resolve(null);
+            return;
+          }
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, width, height);
+          ctx.drawImage(img, 0, 0, width, height);
+          const dataUrl = canvas.toDataURL('image/jpeg', 0.78);
+          const b64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+          resolve({ dataBase64: b64, mimeType: 'image/jpeg' });
+        } catch {
+          resolve(null);
         }
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          resolve({ dataBase64: rawBase64, mimeType: mime });
-          return;
-        }
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, width, height);
-        ctx.drawImage(img, 0, 0, width, height);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
-        const compressed = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
-        resolve({ dataBase64: compressed, mimeType: 'image/jpeg' });
-      } catch {
-        resolve({ dataBase64: rawBase64, mimeType: mime });
-      }
-    };
-    img.onerror = () => resolve({ dataBase64: rawBase64, mimeType: mime });
-    img.src = `data:${mime};base64,${rawBase64}`;
-  });
+      };
+      img.onerror = () => resolve(null);
+      img.src = objectUrl;
+    });
+
+    if (compressed) {
+      return compressed;
+    }
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+
+  const rawBase64 = await readFileAsBase64(file);
+  return { dataBase64: rawBase64, mimeType: inferredMime };
 }
 
 export const LectureSheetView: React.FC = () => {
@@ -384,9 +402,20 @@ export const LectureSheetView: React.FC = () => {
           files: prepared,
         }),
       });
-      const data = await res.json().catch(() => ({}));
+      const rawBody = await res.text();
+      let data: any = {};
+      try {
+        data = rawBody ? JSON.parse(rawBody) : {};
+      } catch {
+        data = {};
+      }
       if (!res.ok) {
-        throw new Error(data?.error || 'ছবি থেকে তথ্য পড়া যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।');
+        const msg =
+          data?.error ||
+          (res.status === 504
+            ? 'সার্ভারের সময় শেষ হয়েছে (Timeout)। একটু ছোট বা ১টি করে ছবি দিয়ে চেষ্টা করুন।'
+            : `সার্ভার থেকে ত্রুটি পাওয়া গেছে (HTTP ${res.status})।`);
+        throw new Error(msg);
       }
 
       const cols: ExtractedColumnDraft[] = (Array.isArray(data.columns) ? data.columns : []).map(
@@ -614,6 +643,11 @@ export const LectureSheetView: React.FC = () => {
               <span className="inline-flex items-center gap-1 text-emerald-700 whitespace-nowrap">
                 <Check className="w-3.5 h-3.5" />
                 <span>সংরক্ষিত</span>
+              </span>
+            )}
+            {syncState === 'error' && (
+              <span className="inline-flex items-center gap-1 text-red-600 whitespace-nowrap">
+                <span>সেভ হয়নি (ইন্টারনেট চেক করুন)</span>
               </span>
             )}
           </div>
@@ -1132,15 +1166,6 @@ export const LectureSheetView: React.FC = () => {
             </div>
 
             <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
-              <input
-                ref={photoInputRef}
-                type="file"
-                accept="image/*,.pdf"
-                multiple
-                onChange={(e) => void handlePhotoFilesSelected(e.target.files)}
-                className="hidden"
-              />
-
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed border-emerald-300 bg-emerald-50/50 p-4">
                 <div className="text-xs text-slate-700 space-y-1">
                   <p className="font-semibold text-slate-900">
@@ -1150,12 +1175,22 @@ export const LectureSheetView: React.FC = () => {
                     একসাথে ১–৫টি ছবি বা PDF দেওয়া যাবে। স্ক্যানের পর নিচে যাচাই ও সংশোধন করে তারপর সেভ করতে পারবেন।
                   </p>
                 </div>
-                <button
-                  type="button"
-                  disabled={extractingPhoto}
-                  onClick={() => photoInputRef.current?.click()}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 px-4 py-2 text-xs font-semibold text-white cursor-pointer whitespace-nowrap"
+                <label
+                  htmlFor="lecture-sheet-photo-input"
+                  className={`inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-4 py-2 text-xs font-semibold text-white cursor-pointer whitespace-nowrap ${
+                    extractingPhoto ? 'opacity-60 pointer-events-none' : ''
+                  }`}
                 >
+                  <input
+                    id="lecture-sheet-photo-input"
+                    ref={photoInputRef}
+                    type="file"
+                    accept="image/*,application/pdf"
+                    multiple
+                    disabled={extractingPhoto}
+                    onChange={(e) => void handlePhotoFilesSelected(e.target.files)}
+                    className="sr-only"
+                  />
                   {extractingPhoto ? (
                     <>
                       <Loader2 className="w-4 h-4 animate-spin" />
@@ -1167,7 +1202,7 @@ export const LectureSheetView: React.FC = () => {
                       <span>{extractedRows.length > 0 ? 'অন্য ছবি নির্বাচন' : 'ছবি / PDF আপলোড করুন'}</span>
                     </>
                   )}
-                </button>
+                </label>
               </div>
 
               {photoError && (

@@ -2061,6 +2061,42 @@ function normalizeIsoDate(raw: unknown, fallbackDate: string): string {
   return fallbackDate;
 }
 
+const compactLedgerSchema = {
+  type: 'object',
+  properties: {
+    columns: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          date: { type: 'string' },
+          subject: { type: 'string' },
+        },
+        required: ['date', 'subject'],
+      },
+    },
+    rows: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          roll: { type: 'string' },
+          name: { type: 'string' },
+          entries: {
+            type: 'array',
+            items: {
+              type: 'array',
+              items: { type: 'number' },
+            },
+          },
+        },
+        required: ['roll', 'name', 'entries'],
+      },
+    },
+  },
+  required: ['columns', 'rows'],
+};
+
 export async function extractLectureSheetFromFiles(rawBody: unknown) {
   const body = (rawBody && typeof rawBody === 'object' ? rawBody : {}) as Record<string, any>;
   const rawFiles = Array.isArray(body.files) ? body.files : [];
@@ -2095,32 +2131,27 @@ export async function extractLectureSheetFromFiles(rawBody: unknown) {
   const currentYear = new Date().getFullYear();
   const todayIso = new Date().toISOString().slice(0, 10);
 
-  const ai = getAiClient(55000);
   const systemInstruction = `তুমি বাংলাদেশের স্কুল ও কোচিং সেন্টারের হাতে লেখা "লেকচার সিট বিতরণ ও হিসাব রেজিস্টার" পড়ার একজন নিখুঁত ডাটা-এন্ট্রি বিশেষজ্ঞ।
-ছবিতে থাকা টেবিল থেকে প্রতিটি শিক্ষার্থীর রোল, নাম এবং বাম থেকে ডান দিকে প্রতিটি কলাম/বিষয়-ভিত্তিক বিতরণের তারিখ, বিষয়, দাম ("পাবে") ও "জমা" টাকার সংখ্যা হুবহু ইংরেজি সংখ্যায় JSON আকারে বের করবে।
+ছবিতে থাকা টেবিল থেকে প্রতিটি শিক্ষার্থীর রোল, নাম এবং বাম থেকে ডান দিকে প্রতিটি কলাম/বিষয়-ভিত্তিক বিতরণের তারিখ, বিষয়, দাম ("পাবে") ও "জমা" টাকার সংখ্যা ইংরেজি সংখ্যায় JSON আকারে বের করবে।
 
 গুরুত্বপূর্ণ নিয়ম:
-১. হাতে লেখা বাংলা অঙ্ক (০, ১, ২, ৩, ৪, ৫, ৬, ৭, ৮, ৯) সঠিকভাবে সংখ্যায় রূপান্তর করবে (যেমন: ৫ -> 5, ২০ -> 20, ২৫ -> 25, ৪০ -> 40, ৫০ -> 50, ৬০ -> 60, ৬৫ -> 65)।
+১. হাতে লেখা বাংলা অঙ্ক (০=0, ১=1, ২=2, ৩=3, ৪=4, ৫=5, ৬=6, ৭=7, ৮=8, ৯=9) সঠিকভাবে সংখ্যায় রূপান্তর করবে (যেমন: ৫ -> 5, ২০ -> 20, ২৫ -> 25, ৩০ -> 30, ৪০ -> 40, ৫০ -> 50, ৬০ -> 60, ৬৫ -> 65)। প্রতিটি ছোট "৫" বা সংখ্যা সাবধানে পড়বে।
 ২. কোনো ঘরে "X", "-", "/" বা ফাঁকা থাকলে সেটির মান 0 ধরবে।
-৩. টেবিলের বাম থেকে ডান দিকে প্রতিটি বিষয়/তারিখের জন্য সাধারণত "পাবে" ও "জমা" দুটি কলাম মিলে ১টি এন্ট্রি হয়; তবে কখনো কোনো বিষয়ের নিচে শুধু একটি কলাম ("পাবে"/দাম) থাকতে পারে (সেক্ষেত্রে price = ওই সংখ্যা এবং paid = 0 ধরবে)।
-৪. প্রথম দিকের কলামে যদি তারিখ ছাড়া পূর্বের "পাবে" ও "জমা" থাকে, তবে সেটির subject "পূর্বের হিসাব" এবং date প্রথম তারিখের আগের তারিখ দেবে।
-৫. বিষয় ও তারিখ টেবিলের উপরে অথবা নিচে লেখা থাকতে পারে (যেমন: "ICT", "ইং ২য়", "পদার্থ", "কৃষি", "বাংলা", "রসায়ন" এবং তারিখ "০৬/১২", "০৯/১২", "১০/১২", "১২/১২", "১৫/১২")। বছর উল্লেখ না থাকলে অবশ্যই ${currentYear} সাল ধরে "YYYY-MM-DD" লিখবে (যেমন: "${currentYear}-12-06")।
-৬. ডান পাশের একেবারে প্রান্তের বাইরে হাতে লেখা মোট বকেয়া (summary balance) আলাদা কলাম হিসেবে নেবে না।
-৭. প্রতিটি শিক্ষার্থীর বাংলা নামের বানান ও যুক্তাক্ষর (যেমন: মোছাঃ, মোঃ, রুখছানা, শ্যামল, হাঁসদা, সনাতন, নিশিকান্ত, আব্দুল্লাহ্) ছবির সাথে মিলিয়ে নির্ভুলভাবে লিখবে।`;
+৩. বাম থেকে ডান দিকে প্রতিটি বিষয়ের জন্য সাধারণত "পাবে" ও "জমা" দুটি কলাম মিলে ১টি এন্ট্রি ([price, paid]) হয়; তবে কোনো বিষয়ের নিচে শুধু একটি কলাম ("পাবে"/দাম) থাকলে [ওই সংখ্যা, 0] ধরবে। দুটি আলাদা বিষয় একসাথে মিশাবে না।
+৪. প্রথম কলামে তারিখ ছাড়া পূর্বের "পাবে" ও "জমা" থাকলে subject = "পূর্বের হিসাব" এবং date = প্রথম তারিখের আগের তারিখ দেবে।
+৫. বিষয় ও তারিখ টেবিলের উপরে এবং নিচে উভয় স্থানে লেখা থাকতে পারে (যেমন: উপরে "০৬/১২", "০৮/১২", "০৯/১২", "১০/১২", "১২/১২", "১৫/১২" এবং নিচে "ICT", "ইং ২য়", "পদার্থ", "কৃষি", "বাংলা", "রসায়ন")। বছর উল্লেখ না থাকলে অবশ্যই ${currentYear} সাল ধরে "YYYY-MM-DD" লিখবে (যেমন: "${currentYear}-12-06")।
+৬. ডান পাশের একেবারে প্রান্তের বাইরে হাতে লেখা মোট বকেয়া কলামটি আলাদা কলাম হিসেবে নেবে না।
+৭. বাংলা নামের বানান ও যুক্তাক্ষর ছবির সাথে মিলিয়ে নির্ভুলভাবে লিখবে।`;
 
-  const userPrompt = `${classLevel ? `শ্রেণি: ${classLevel}\n` : ''}এই ছবির টেবিল থেকে নিচের ঠিক এই JSON ফরম্যাটে আউটপুট দাও:
-{
-  "columns": [{ "date": "YYYY-MM-DD", "subject": "বিষয়ের নাম" }],
-  "rows": [{ "roll": "1", "name": "শিক্ষার্থীর পূর্ণ নাম", "entries": [[price, paid], ...] }]
-}
-খেয়াল রাখবে প্রতিটি শিক্ষার্থীর "entries" অ্যারের দৈর্ঘ্য অবশ্যই "columns" অ্যারের দৈর্ঘ্যের সমান হবে এবং বাম থেকে ডানের ক্রমে থাকবে।`;
+  const userPrompt = `${classLevel ? `শ্রেণি: ${classLevel}\n` : ''}এই টেবিল থেকে প্রতিটি বিতরণ কলাম (columns: [{date, subject}]) এবং প্রতিটি শিক্ষার্থীর রোল, নাম ও প্রতি কলামের [দাম, জমা] (entries: [[price, paid], ...]) JSON আকারে দাও।`;
 
   inputBlocks.push({ type: 'text', text: userPrompt });
 
   let rawText = '';
-  const attempts: Array<{ model: string; thinkingLevel?: 'low'; delayMs: number }> = [
-    { model: 'gemini-4-hydrogen', thinkingLevel: 'low', delayMs: 0 },
-    { model: 'gemini-4-hydrogen', thinkingLevel: 'low', delayMs: 350 },
+  const attempts: Array<{ model: string; thinkingLevel?: 'low'; timeoutMs: number; delayMs: number }> = [
+    { model: 'gemini-3.5-flash-lite', timeoutMs: 28000, delayMs: 0 },
+    { model: 'gemini-3.5-flash-lite', timeoutMs: 28000, delayMs: 300 },
+    { model: 'gemini-4-hydrogen', thinkingLevel: 'low', timeoutMs: 28000, delayMs: 200 },
   ];
 
   let lastError: unknown;
@@ -2129,6 +2160,7 @@ export async function extractLectureSheetFromFiles(rawBody: unknown) {
       await new Promise((r) => setTimeout(r, attempt.delayMs));
     }
     try {
+      const ai = getAiClient(attempt.timeoutMs);
       const interaction = await ai.interactions.create({
         model: attempt.model,
         system_instruction: systemInstruction,
@@ -2137,6 +2169,7 @@ export async function extractLectureSheetFromFiles(rawBody: unknown) {
         response_format: {
           type: 'text',
           mime_type: 'application/json',
+          schema: compactLedgerSchema,
         },
         store: false,
       });
@@ -2153,6 +2186,7 @@ export async function extractLectureSheetFromFiles(rawBody: unknown) {
       ) {
         throw err;
       }
+      console.warn(`Lecture sheet extract attempt (${attempt.model}) failed:`, msg);
     }
   }
 
